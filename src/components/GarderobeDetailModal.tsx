@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import {toast} from 'sonner';
+import {compareLooksForDisplay} from '../lib/analysis';
 import {exportGarderobeExcel, exportGarderobePdf} from '../lib/exporters';
 import {sanitizeImageUrl} from '../lib/parsers';
 import type {
@@ -7,6 +8,7 @@ import type {
   LookAnalysis,
   LookItem,
   LookPhotoMap,
+  RefRow,
 } from '../types/garderobe';
 import {
   Button,
@@ -18,6 +20,10 @@ import {
   cn,
 } from './ui/Primitives';
 
+function formatRefLabel(ref: RefRow): string {
+  return [ref.model, ref.colorCode].filter(Boolean).join(' - ');
+}
+
 function LookItemCard({item}: {item: LookItem}) {
   return (
     <div className="w-32 shrink-0">
@@ -26,8 +32,8 @@ function LookItemCard({item}: {item: LookItem}) {
           src={item.ref.photo}
           alt={item.ref.model}
           className={cn(
-            'h-40 w-32 border border-border',
-            !item.matched && 'opacity-45 grayscale',
+            'h-40 w-32 border',
+            item.matched ? 'border-border' : 'border-destructive',
           )}
         />
         <span
@@ -41,9 +47,8 @@ function LookItemCard({item}: {item: LookItem}) {
           {item.matched ? 'MATCHED' : 'MISSING'}
         </span>
       </div>
-      <p className="mt-2 truncate font-display text-sm">{item.ref.model}</p>
-      <p className="truncate text-[0.65rem] uppercase tracking-widest text-muted-foreground">
-        {item.ref.specifica} · {item.ref.colorCode}
+      <p className="mt-2 break-words font-display text-sm">
+        {formatRefLabel(item.ref)}
       </p>
       <p className="text-[0.7rem] text-gold tabular-nums">
         {item.units} pcs · € {Math.round(item.value).toLocaleString('it-IT')}
@@ -135,7 +140,7 @@ function LookSection({
         </form>
       )}
 
-      <div className="mt-4 flex gap-4 overflow-x-auto pb-2">
+      <div className="mt-4 flex flex-wrap gap-4 pb-2">
         {look.lookPhoto ? (
           <div className="w-32 shrink-0">
             <div className="relative">
@@ -164,7 +169,7 @@ function LookSection({
       {look.missing.length > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
           Missing to complete:{' '}
-          {look.missing.map((m) => m.ref.model).join(', ')}
+          {look.missing.map((m) => formatRefLabel(m.ref)).join(', ')}
         </p>
       )}
     </section>
@@ -186,17 +191,24 @@ export function GarderobeDetailModal({
 }) {
   if (!garderobe) return null;
 
+  const sortedLooks = [...garderobe.looks].sort((a, b) =>
+    compareLooksForDisplay(a.look, b.look),
+  );
+
   return (
     <Dialog open={!!garderobe} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] w-[min(72rem,95vw)] max-w-5xl grid-cols-[minmax(0,1fr)] overflow-y-auto overflow-x-hidden">
-        <DialogHeader>
+      <DialogContent
+        expandable
+        className="flex flex-col gap-3 overflow-hidden"
+      >
+        <DialogHeader className="shrink-0 pr-16">
           <p className="eyebrow">Garderobe detail</p>
           <DialogTitle className="font-display text-3xl">
             Garderobe {garderobe.gr}
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex flex-wrap items-center gap-6 border-y border-border py-3 text-sm tabular-nums">
+        <div className="flex shrink-0 flex-wrap items-center gap-6 border-y border-border py-3 text-sm tabular-nums">
           <span>
             <strong className="font-display text-xl text-gold">
               {garderobe.completeness.toFixed(1)}%
@@ -214,9 +226,12 @@ export function GarderobeDetailModal({
               size="sm"
               onClick={() => {
                 toast.info('Generating PDF with images…');
-                void exportGarderobePdf(garderobe.looks, {
+                exportGarderobePdf(sortedLooks, {
                   title: `Garderobe ${garderobe.gr}`,
                   subtitle,
+                }).catch((err) => {
+                  console.error(err);
+                  toast.error('Could not generate PDF.');
                 });
               }}
             >
@@ -226,10 +241,13 @@ export function GarderobeDetailModal({
               size="sm"
               onClick={() => {
                 toast.info('Generating Excel with photos…');
-                void exportGarderobeExcel(
-                  garderobe.looks,
+                exportGarderobeExcel(
+                  sortedLooks,
                   `garderobe-${garderobe.gr}.xlsx`,
-                );
+                ).catch((err) => {
+                  console.error(err);
+                  toast.error('Could not generate Excel.');
+                });
               }}
             >
               Excel
@@ -237,17 +255,19 @@ export function GarderobeDetailModal({
           </div>
         </div>
 
-        {garderobe.looks.map((look) => (
-          <LookSection
-            key={look.look}
-            look={look}
-            hasOverride={Boolean(
-              lookPhotoOverrides[look.look] ??
-                lookPhotoOverrides[look.look.trim().replace(/^0+/, '')],
-            )}
-            onSetLookPhoto={onSetLookPhoto}
-          />
-        ))}
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-2">
+          {sortedLooks.map((look) => (
+            <LookSection
+              key={look.look}
+              look={look}
+              hasOverride={Boolean(
+                lookPhotoOverrides[look.look] ??
+                  lookPhotoOverrides[look.look.trim().replace(/^0+/, '')],
+              )}
+              onSetLookPhoto={onSetLookPhoto}
+            />
+          ))}
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -2,7 +2,7 @@ import React, {forwardRef, useEffect, useState} from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import * as DropdownPrimitive from '@radix-ui/react-dropdown-menu';
 import * as CheckboxPrimitive from '@radix-ui/react-checkbox';
-import {Check, X} from 'lucide-react';
+import {Check, Maximize2, Minimize2, X} from 'lucide-react';
 import {getDisplayImageUrl} from '../../lib/exporters';
 
 export function cn(...parts: Array<string | false | null | undefined>): string {
@@ -43,28 +43,178 @@ Button.displayName = 'Button';
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 
+interface DialogContentProps
+  extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
+  expandable?: boolean;
+}
+
 export const DialogContent = forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({className, children, ...props}, ref) => (
-  <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]" />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border bg-background p-6 shadow-lg duration-200 rounded-md',
-        className,
-      )}
-      {...props}
-    >
-      {children}
-      <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background cursor-pointer transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2">
-        <X className="h-4 w-4" />
-        <span className="sr-only">Close</span>
-      </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
-  </DialogPrimitive.Portal>
-));
+  DialogContentProps
+>(({className, children, expandable = false, style, ...props}, ref) => {
+  const [expanded, setExpanded] = useState(false);
+  const [customSize, setCustomSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const localRef = React.useRef<HTMLDivElement | null>(null);
+
+  const setRefs = (node: HTMLDivElement | null) => {
+    localRef.current = node;
+    if (typeof ref === 'function') {
+      ref(node);
+    } else if (ref) {
+      ref.current = node;
+    }
+  };
+
+  const handleResizePointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (!expandable) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = localRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = rect.width;
+    const startH = rect.height;
+
+    const onMove = (ev: PointerEvent) => {
+      const maxW = Math.max(320, window.innerWidth - 16);
+      const maxH = Math.max(240, window.innerHeight - 16);
+      const minW = Math.min(520, maxW);
+      const minH = Math.min(320, maxH);
+      const nextW = Math.min(
+        maxW,
+        Math.max(minW, Math.round(startW + (ev.clientX - startX) * 2)),
+      );
+      const nextH = Math.min(
+        maxH,
+        Math.max(minH, Math.round(startH + (ev.clientY - startY) * 2)),
+      );
+      setExpanded(false);
+      setCustomSize({width: nextW, height: nextH});
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const hasCustomMaxWidth = /\bmax-w-/.test(className ?? '');
+  const hasCustomDisplay = /\b(flex|inline-flex|block)\b/.test(className ?? '');
+
+  const computedStyle: React.CSSProperties | undefined = expandable
+    ? expanded
+      ? {
+          width: '97vw',
+          height: '94vh',
+          maxWidth: '97vw',
+          maxHeight: '94vh',
+          ...style,
+        }
+      : customSize
+        ? {
+            width: `${customSize.width}px`,
+            height: `${customSize.height}px`,
+            maxWidth: '98vw',
+            maxHeight: '96vh',
+            ...style,
+          }
+        : {
+            width: 'min(92vw, calc(86vh * 16 / 9), 1360px)',
+            height: 'min(86vh, calc(92vw * 9 / 16), 765px)',
+            maxWidth: '96vw',
+            maxHeight: '92vh',
+            ...style,
+          }
+    : style;
+
+  return (
+    <DialogPrimitive.Portal>
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]" />
+      <DialogPrimitive.Content
+        ref={setRefs}
+        style={computedStyle}
+        className={cn(
+          'fixed left-1/2 top-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 gap-4 border border-border bg-background p-6 shadow-lg duration-200 rounded-md',
+          !hasCustomDisplay && 'grid',
+          !expandable && !hasCustomMaxWidth && 'max-w-lg',
+          expandable && 'max-w-none',
+          className,
+        )}
+        {...props}
+      >
+        {children}
+        {expandable && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setCustomSize(null);
+                setExpanded((prev) => !prev);
+              }}
+              title={
+                expanded || customSize
+                  ? 'Ripristina vista 16:9'
+                  : 'Espandi finestra'
+              }
+              aria-label={
+                expanded || customSize
+                  ? 'Ripristina vista 16:9'
+                  : 'Espandi finestra'
+              }
+              className="absolute right-12 top-3.5 inline-flex h-7 w-7 items-center justify-center rounded-sm opacity-70 ring-offset-background cursor-pointer transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            >
+              {expanded ? (
+                <Minimize2 className="h-4 w-4" />
+              ) : (
+                <Maximize2 className="h-4 w-4" />
+              )}
+            </button>
+            <div
+              role="separator"
+              aria-label="Ridimensiona finestra"
+              title="Trascina per allargare (doppio clic per 16:9)"
+              onPointerDown={handleResizePointerDown}
+              onDoubleClick={() => {
+                setExpanded(false);
+                setCustomSize(null);
+              }}
+              className="absolute bottom-1 right-1 z-10 flex h-5 w-5 cursor-nwse-resize items-end justify-end p-0.5 text-muted-foreground/70 hover:text-gold"
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 12 12"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M11 5L5 11M11 9L9 11"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </div>
+          </>
+        )}
+        <DialogPrimitive.Close className="absolute right-4 top-3.5 inline-flex h-7 w-7 items-center justify-center rounded-sm opacity-70 ring-offset-background cursor-pointer transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+          <X className="h-4 w-4" />
+          <span className="sr-only">Close</span>
+        </DialogPrimitive.Close>
+      </DialogPrimitive.Content>
+    </DialogPrimitive.Portal>
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 export const DialogHeader = ({

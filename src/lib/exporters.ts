@@ -47,12 +47,49 @@ export function getDisplayImageUrl(src: string): string {
   return `/api/public/img?url=${encodeURIComponent(src)}`;
 }
 
+async function convertBlobToPng(blob: Blob): Promise<CachedImage | null> {
+  if (typeof document === 'undefined' || typeof createImageBitmap === 'undefined') {
+    return null;
+  }
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close?.();
+    const pngBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/png'),
+    );
+    if (!pngBlob) return null;
+    const buffer = await pngBlob.arrayBuffer();
+    const dataUrl = canvas.toDataURL('image/png');
+    return {
+      dataUrl,
+      buffer,
+      extension: 'png',
+      placeholder: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchBlobAsCachedImage(url: string): Promise<CachedImage | null> {
   try {
     const res = await fetch(url);
     if (!res.ok) return null;
     const blob = await res.blob();
     if (!blob.type.startsWith('image/')) return null;
+    if (
+      !blob.type.includes('png') &&
+      !blob.type.includes('jpeg') &&
+      !blob.type.includes('jpg')
+    ) {
+      return await convertBlobToPng(blob);
+    }
     const buffer = await blob.arrayBuffer();
     const dataUrl = await new Promise<string | null>((resolve) => {
       const reader = new FileReader();
@@ -155,8 +192,9 @@ export async function exportGarderobePdf(
     y += 8;
 
     let x = 14;
-    if (includeImages && look.lookPhoto) {
-      const lookImg = await loadImageAsset(look.lookPhoto);
+    const lookImgSrc = look.fotolook || look.lookPhoto;
+    if (includeImages && lookImgSrc) {
+      const lookImg = await loadImageAsset(lookImgSrc);
       if (!lookImg.placeholder) {
         try {
           doc.addImage(
@@ -183,8 +221,8 @@ export async function exportGarderobePdf(
     for (const item of look.items) {
       if (x + 22 > 196) {
         x = 14;
-        y += 34;
-        y = ensurePdfSpace(doc, y, 34, meta.title, meta.subtitle);
+        y += 38;
+        y = ensurePdfSpace(doc, y, 40, meta.title, meta.subtitle);
       }
 
       if (includeImages && item.ref.photo) {
@@ -333,6 +371,7 @@ export async function exportSummaryPdf(
     analysis.garderobes.map((gr) => ({
       id: `gr-${gr.gr}`,
       image:
+        gr.looks.find((l) => l.fotolook)?.fotolook ??
         gr.looks.find((l) => l.lookPhoto)?.lookPhoto ??
         gr.looks[0]?.items[0]?.ref.photo ??
         '',
@@ -348,6 +387,15 @@ export async function exportSummaryPdf(
   );
 }
 
+export function sanitizeSheetName(name: string): string {
+  const cleaned = name
+    .replace(/[*?:\\/[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 31);
+  return cleaned || 'Report';
+}
+
 async function embedWorkbookImage(
   wb: ExcelJS.Workbook,
   ws: ExcelJS.Worksheet,
@@ -355,16 +403,20 @@ async function embedWorkbookImage(
   src: string,
 ) {
   if (!src) return;
-  const img = await loadImageAsset(src);
-  if (img.placeholder) return;
-  const imageId = wb.addImage({
-    buffer: img.buffer,
-    extension: img.extension,
-  });
-  ws.addImage(imageId, {
-    tl: {col: 0.15, row: rowIndex - 1 + 0.1},
-    ext: {width: 50, height: 50},
-  });
+  try {
+    const img = await loadImageAsset(src);
+    if (img.placeholder) return;
+    const imageId = wb.addImage({
+      buffer: img.buffer,
+      extension: img.extension,
+    });
+    ws.addImage(imageId, {
+      tl: {col: 0.15, row: rowIndex - 1 + 0.1},
+      ext: {width: 50, height: 50},
+    });
+  } catch {
+    // skip unsupported or malformed embedded image without aborting export
+  }
 }
 
 function styleWorkbookHeader(ws: ExcelJS.Worksheet) {
@@ -389,11 +441,12 @@ async function downloadWorkbook(wb: ExcelJS.Workbook, filename: string) {
   const blob = new Blob([buf], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(a.href);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export async function exportGarderobeExcel(
@@ -417,7 +470,8 @@ export async function exportGarderobeExcel(
 
   let rowIndex = 2;
   for (const look of looks) {
-    if (look.lookPhoto) {
+    const lookImgSrc = look.fotolook || look.lookPhoto;
+    if (lookImgSrc) {
       const lookRow = ws.getRow(rowIndex);
       lookRow.height = 60;
       lookRow.getCell('look').value = look.look;
@@ -431,7 +485,7 @@ export async function exportGarderobeExcel(
       lookRow.getCell('value').value = look.value;
       lookRow.getCell('value').numFmt = '#,##0.00 "€"';
       lookRow.alignment = {vertical: 'middle'};
-      await embedWorkbookImage(wb, ws, rowIndex, look.lookPhoto);
+      await embedWorkbookImage(wb, ws, rowIndex, lookImgSrc);
       rowIndex++;
     }
     for (const item of look.items) {
@@ -466,7 +520,7 @@ export async function exportTableExcel(
   filename: string,
 ) {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(sheetName);
+  const ws = wb.addWorksheet(sanitizeSheetName(sheetName));
   ws.columns = [
     {header: 'IMAGE', key: 'image', width: 10},
     ...columns.map((col, idx) => ({header: col, key: `c${idx}`, width: 22})),
@@ -529,7 +583,10 @@ export async function exportFullExcel(
 ) {
   const wb = new ExcelJS.Workbook();
   const getLookPhoto = (look: LookAnalysis) =>
-    look.lookPhoto || look.items.find((i) => i.ref.photo)?.ref.photo || '';
+    look.fotolook ||
+    look.lookPhoto ||
+    look.items.find((i) => i.ref.photo)?.ref.photo ||
+    '';
 
   const grSheet = wb.addWorksheet('Garderobes');
   grSheet.columns = [

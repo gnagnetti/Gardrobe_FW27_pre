@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 import type {OrderRow, OrderStats, RefRow} from '../types/garderobe';
+import {expandScientificNotation, resolveTruthItemPhoto} from './defaultItemPhotos';
 import {DEFAULT_LOOK_PHOTOS} from './defaultLookPhotos';
 
 export const STORAGE_KEY = 'garderobe.reference.v1';
@@ -31,7 +32,7 @@ const ACCESSORY_KEYWORDS = [
 export const cleanStr = (v: unknown): string => String(v ?? '').trim();
 
 export const normalizeDigits = (v: string): string =>
-  v.replace(/\D/g, '').replace(/^0+/, '');
+  expandScientificNotation(v).replace(/\D/g, '').replace(/^0+/, '');
 
 export const normalizeAlphaNum = (v: string): string =>
   v.trim().toUpperCase().replace(/^0+/, '');
@@ -58,7 +59,7 @@ export function sanitizeImageUrl(v: unknown): string {
     s.startsWith('data:image/') ||
     s.startsWith('blob:')
   ) {
-    return s;
+    return /^https?:\/\//i.test(s) ? s.replace(/ /g, '%20') : s;
   }
   return '';
 }
@@ -78,10 +79,17 @@ export function normalizeRefRows(rows: RefRow[]): RefRow[] {
     const lookPhoto =
       sanitizeImageUrl(row.lookPhoto) ||
       (look ? DEFAULT_LOOK_PHOTOS[look] ?? '' : '');
+    const truthPhoto = resolveTruthItemPhoto({
+      key: row.key,
+      styleNumber: row.styleNumber || row.rawStyleNumber,
+      colorDigits: row.key.split('|')[1] || row.rawColorCode,
+      altColorCode: normalizeDigits(row.colorCode),
+      styleName: row.model,
+    });
     return {
       ...row,
       look,
-      photo: sanitizeImageUrl(row.photo),
+      photo: truthPhoto || sanitizeImageUrl(row.photo),
       lookPhoto,
     };
   });
@@ -134,11 +142,19 @@ export function parseReferenceCsv(csvText: string): RefRow[] {
   };
 
   for (const row of parsed.data) {
-    const model = pickField(row, ['nome_modello', 'Model', 'Style Name', 'nome modello']);
+    const model = pickField(row, [
+      'modello',
+      'nome_modello',
+      'nome modello',
+      'Model',
+      'Model Name',
+      'Style Name',
+    ]);
     const look = normalizeLookId(
       pickField(row, ['nr_modello', 'Look', 'nr modello', 'n_modello', 'look_number']),
     );
-    const rawIdJoor = pickField(row, ['ID Joor', 'id_joor', 'IDJoor', 'Style Number']);
+    const rawIdentifier = pickField(row, ['Identifier', 'identifier']);
+    const rawIdJoor = pickField(row, ['ID Joor', 'id_joor', 'IDJoor', 'Style Number', 'Joor Style ID']);
     const rawLookPhoto = sanitizeImageUrl(
       pickField(row, [
         'fotolook',
@@ -156,24 +172,35 @@ export function parseReferenceCsv(csvText: string): RefRow[] {
       lookPhotoByLook.set(look, rawLookPhoto);
     }
 
-    if (!model && !rawIdJoor) continue;
+    if (!model && !rawIdJoor && !rawIdentifier) continue;
 
     const gr = pickField(row, ['GR', 'Garderobe', 'gr']) || lastGr;
     lastGr = gr;
 
-    const [rawStyle = '', splitRawColor = ''] = rawIdJoor.split(/\|+|;\|+/);
-    const rawFoto = pickField(row, ['Foto', 'Photo', 'Image', 'foto']);
+    const [rawStyle = '', splitRawColor = ''] = (rawIdentifier || rawIdJoor).split(/\|+|;\|+/);
+    const rawFoto = pickField(row, ['Foto', 'Photo', 'Image', 'foto', 'Style Image URL_1']);
+    const isFotoUrl = /^(https?:\/\/|\/\/|data:|blob:|\/)/i.test(rawFoto);
     const rawColor =
-      splitRawColor || (rawFoto.startsWith('|') ? rawFoto.replace(/^\|+/, '') : '');
+      splitRawColor || (!isFotoUrl && rawFoto ? rawFoto.replace(/^\|+/, '') : '');
     const styleNumber = normalizeDigits(rawStyle);
     const rawStyleNumber = normalizeAlphaNum(rawStyle);
-    const colorDisplay = pickField(row, ['colore', 'Color', 'Colore']);
+    const colorDisplay = pickField(row, ['colore', 'Color', 'Colore', 'Color Name']);
     const colorDigits =
       normalizeDigits(rawColor) || normalizeDigits(colorDisplay);
     const rawColorCode =
       normalizeAlphaNum(rawColor) || normalizeAlphaNum(colorDisplay);
     const specifica = pickField(row, ['specifica', 'Category', 'Specifica']);
-    const photo = sanitizeImageUrl(rawFoto);
+    const photo =
+      resolveTruthItemPhoto({
+        identifier: rawIdentifier,
+        idJoor: rawIdJoor,
+        foto: rawFoto,
+        styleNumber,
+        colorDigits,
+        altColorCode: rawColorCode,
+        key: `${styleNumber}|${colorDigits}`,
+        styleName: model,
+      }) || sanitizeImageUrl(rawFoto);
 
     if (photo && !photoByModel.has(model)) {
       photoByModel.set(model, photo);
@@ -226,13 +253,98 @@ export function parseReferenceCsv(csvText: string): RefRow[] {
   return rows;
 }
 
+function normalizeHeaderLabel(h: string): string {
+  return h.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 function findHeaderIndex(headers: string[], candidates: string[]): number {
-  const lowered = headers.map((h) => h.trim().toLowerCase());
+  const lowered = headers.map(normalizeHeaderLabel);
   for (const name of candidates) {
     const idx = lowered.indexOf(name.toLowerCase());
     if (idx >= 0) return idx;
   }
+  for (const name of candidates) {
+    const target = name.toLowerCase();
+    const idx = lowered.findIndex(
+      (h) => h.startsWith(`${target} (`) || h.startsWith(`${target}:`),
+    );
+    if (idx >= 0) return idx;
+  }
   return -1;
+}
+
+export function parseNumericValue(raw: unknown): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  if (raw === null || raw === undefined) return 0;
+  let s = String(raw).replace(/\u00A0/g, ' ').trim();
+  if (!s) return 0;
+
+  let negative = false;
+  if (/^\(.*\)$/.test(s)) {
+    negative = true;
+    s = s.slice(1, -1).trim();
+  }
+
+  s = s.replace(/[^\d.,+\-]/g, '');
+  if (!s || s === '-' || s === '+') return 0;
+
+  if (s.startsWith('-')) {
+    negative = !negative;
+    s = s.slice(1);
+  } else if (s.startsWith('+')) {
+    s = s.slice(1);
+  }
+  s = s.replace(/[+\-]/g, '');
+  if (!s) return 0;
+
+  const hasComma = s.includes(',');
+  const hasDot = s.includes('.');
+
+  if (hasComma && hasDot) {
+    const lastComma = s.lastIndexOf(',');
+    const lastDot = s.lastIndexOf('.');
+    if (lastComma > lastDot) {
+      // European: 1.234,56
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      // US: 1,234.56
+      s = s.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    if (/^\d{1,3}(,\d{3})+$/.test(s)) {
+      s = s.replace(/,/g, '');
+    } else {
+      s = s.replace(/,/g, '.');
+    }
+  } else if (hasDot) {
+    if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+      s = s.replace(/\./g, '');
+    }
+  }
+
+  const parsed = Number(s);
+  if (!Number.isFinite(parsed)) return 0;
+  return negative ? -parsed : parsed;
+}
+
+function readCellRaw(
+  sheet: XLSX.WorkSheet,
+  rowIdx: number,
+  colIdx: number,
+  rowArr: unknown[],
+): unknown {
+  if (colIdx < 0) return null;
+  const val = rowArr[colIdx];
+  if (val !== null && val !== undefined && String(val).trim() !== '') {
+    return val;
+  }
+  const addr = XLSX.utils.encode_cell({r: rowIdx, c: colIdx});
+  const cell = sheet[addr] as XLSX.CellObject | undefined;
+  if (!cell) return val;
+  if (cell.v !== undefined && cell.v !== null && String(cell.v).trim() !== '') {
+    return cell.v;
+  }
+  return cell.w ?? val;
 }
 
 function extractUrlFromCell(
@@ -336,14 +448,21 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
   });
 
   let headerRowIdx = 0;
-  for (let r = 0; r < Math.min(10, rawRows.length); r++) {
+  for (let r = 0; r < Math.min(25, rawRows.length); r++) {
     const candidate = (rawRows[r] ?? []).map((h) =>
-      String(h ?? '').trim().toLowerCase(),
+      normalizeHeaderLabel(String(h ?? '')),
     );
     if (
       candidate.includes('style number') ||
+      candidate.includes('style #') ||
+      candidate.includes('style code') ||
       candidate.includes('style name') ||
-      candidate.includes('units')
+      candidate.includes('units') ||
+      candidate.includes('qty') ||
+      candidate.includes('quantity') ||
+      candidate.includes('extended wholesale') ||
+      candidate.includes('modello') ||
+      candidate.includes('quantità')
     ) {
       headerRowIdx = r;
       break;
@@ -360,24 +479,67 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       'Image URL',
       'Picture',
     ]),
-    styleName: findHeaderIndex(headers, ['Style Name', 'Model', 'Style']),
+    styleName: findHeaderIndex(headers, ['Style Name', 'Model', 'Model Name', 'Style', 'Modello']),
     styleNumber: findHeaderIndex(headers, [
       'Style Number',
       'Style #',
       'Style Code',
+      'ID Joor',
+      'Joor Style ID',
+      'Identifier',
     ]),
     colorName: findHeaderIndex(headers, ['Color Name', 'Color', 'Colore']),
     colorCode: findHeaderIndex(headers, ['Color Code', 'Color #']),
-    units: findHeaderIndex(headers, ['Units', 'Qty', 'Quantity', 'Pcs']),
+    units: findHeaderIndex(headers, [
+      'Units',
+      'Total Units',
+      'Ordered Units',
+      'Qty',
+      'Quantity',
+      'Qty Ordered',
+      'Pcs',
+      'Pieces',
+      'Quantità',
+      'Quantita',
+      'Qta',
+      'Pezzi',
+    ]),
     value: findHeaderIndex(headers, [
       'Extended Wholesale',
-      'Wholesale',
-      'Value',
+      'Ext. Wholesale',
+      'Ext Wholesale',
+      'Net Extended Wholesale',
+      'Total Wholesale',
+      'Wholesale Total',
+      'Extended Price',
       'Total Value',
+      'Total Amount',
+      'Value',
+      'Wholesale',
+      'Amount',
+      'Importo',
+      'Valore',
+      'Totale',
     ]),
-    origValue: findHeaderIndex(headers, ['Original Ext. Wholesale']),
+    origValue: findHeaderIndex(headers, [
+      'Original Ext. Wholesale',
+      'Original Extended Wholesale',
+      'Orig. Ext. Wholesale',
+      'Original Wholesale',
+      'Gross Wholesale',
+    ]),
+    unitPrice: findHeaderIndex(headers, [
+      'Unit Wholesale',
+      'Wholesale Price',
+      'Unit Price',
+      'Net Price',
+      'Price',
+      'Prezzo',
+      'Prezzo Unitario',
+      'Costo',
+    ]),
     retailer: findHeaderIndex(headers, ['Retailer', 'Customer', 'Buyer']),
-    category: findHeaderIndex(headers, ['Category']),
+    category: findHeaderIndex(headers, ['Category', 'Specifica']),
     subcategory: findHeaderIndex(headers, ['Subcategory']),
     country: findHeaderIndex(headers, ['Country', 'Area']),
     styleTag: findHeaderIndex(headers, [
@@ -404,22 +566,41 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
     if (r.every((cell) => cell === null || cell === '')) continue;
 
     fileRows++;
-    const units = Number(col.units >= 0 ? r[col.units] ?? 0 : 0) || 0;
-    const value = Number(col.value >= 0 ? r[col.value] ?? 0 : 0) || 0;
-    const origValue =
-      (col.origValue >= 0 && Number(r[col.origValue] ?? 0)) || value;
+    const units = parseNumericValue(readCellRaw(sheet, i, col.units, r));
+    const rawValueCell = readCellRaw(sheet, i, col.value, r);
+    const rawValue = col.value >= 0 ? parseNumericValue(rawValueCell) : 0;
+    const rawOrigValue =
+      col.origValue >= 0
+        ? parseNumericValue(readCellRaw(sheet, i, col.origValue, r))
+        : 0;
+    const rawUnitPrice =
+      col.unitPrice >= 0
+        ? parseNumericValue(readCellRaw(sheet, i, col.unitPrice, r))
+        : 0;
+    const hasValueText = col.value >= 0 && cleanStr(rawValueCell) !== '';
+    const fallbackValue =
+      rawOrigValue ||
+      (units > 0 && rawUnitPrice > 0 ? rawUnitPrice * units : 0);
+    const value =
+      hasValueText && (rawValue !== 0 || units === 0 || fallbackValue === 0)
+        ? rawValue
+        : fallbackValue || rawValue;
+    const origValue = rawOrigValue || value;
 
     fileUnits += units;
     fileValue += value;
 
-    const rawStyleStr = cleanStr(col.styleNumber >= 0 ? r[col.styleNumber] : '');
+    const rawStyleCell = cleanStr(col.styleNumber >= 0 ? r[col.styleNumber] : '');
+    const [rawStyleStr = '', splitOrderColor = ''] = rawStyleCell.split(/\|+|;\|+/);
     const styleNumber = normalizeDigits(rawStyleStr);
     const rawStyleNumber = normalizeAlphaNum(rawStyleStr);
+    const styleName = cleanStr(col.styleName >= 0 ? r[col.styleName] : '');
 
     const rawColorName = cleanStr(col.colorName >= 0 ? r[col.colorName] : '');
     const rawColorCode = cleanStr(col.colorCode >= 0 ? r[col.colorCode] : '');
 
-    const colorFromCode = normalizeDigits(rawColorCode);
+    const colorFromCode =
+      normalizeDigits(splitOrderColor) || normalizeDigits(rawColorCode);
     const colorFromName = normalizeDigits(rawColorName);
     const colorDigits = colorFromCode || colorFromName;
     const altColorCode = colorFromName || colorFromCode;
@@ -431,7 +612,17 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       col.image,
       col.image >= 0 ? r[col.image] : '',
     );
-    const image = cellImg || embeddedByRow.get(i) || '';
+    const truthImg = resolveTruthItemPhoto({
+      identifier: rawStyleCell.includes('|') ? rawStyleCell : undefined,
+      idJoor: rawStyleStr,
+      foto: splitOrderColor || rawColorCode || rawColorName,
+      styleNumber,
+      colorDigits,
+      altColorCode,
+      key: `${styleNumber}|${colorDigits}`,
+      styleName,
+    });
+    const image = truthImg || cellImg || embeddedByRow.get(i) || '';
 
     const key = `${styleNumber}|${colorDigits}`;
     const styleColorTextKey = `${styleNumber || normalizeToken(rawStyleStr)}|${normalizeToken(displayColorName)}`;
@@ -452,7 +643,7 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       colorCode: colorDigits,
       altColorCode,
       key,
-      styleName: cleanStr(col.styleName >= 0 ? r[col.styleName] : ''),
+      styleName,
       colorName: displayColorName,
       units,
       value,

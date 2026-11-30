@@ -241,6 +241,8 @@ export default function App() {
     }
 
     setIsSampleMode(false);
+    setSelectedGarderobeGr(null);
+    setActiveTable(null);
     setRefRows(parsed);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
@@ -260,6 +262,8 @@ export default function App() {
       return;
     }
 
+    setSelectedGarderobeGr(null);
+    setActiveTable(null);
     setOrders(parsed.rows);
     setOrderStats(parsed.stats);
     setArea('all');
@@ -285,6 +289,7 @@ export default function App() {
   const hasData = refRows.length > 0 && orders.length > 0;
 
   const getLookPhoto = (look: LookAnalysis) =>
+    look.fotolook ||
     look.lookPhoto ||
     look.items.find((i) => i.matched && i.ref.photo)?.ref.photo ||
     look.items.find((i) => i.ref.photo)?.ref.photo ||
@@ -498,7 +503,10 @@ export default function App() {
         label: 'Best and Worst Look by pcs',
         build: () => {
           const sorted = [...analysis.looks].sort((a, b) => b.units - a.units);
-          const combined = [...sorted.slice(0, 10), ...sorted.slice(-10)];
+          const best = sorted.slice(0, 10);
+          const worstCount = Math.max(0, Math.min(10, sorted.length - best.length));
+          const worst = worstCount > 0 ? sorted.slice(-worstCount) : [];
+          const combined = [...best, ...worst];
           return {
             title: 'Best and Worst Look by pcs',
             columns: ['Rank', 'Look', 'Garderobe', 'Units', 'Value'],
@@ -506,7 +514,9 @@ export default function App() {
               id: `bw-pcs-${idx}-${look.look}`,
               image: getLookPhoto(look),
               cells: [
-                idx < 10 ? `Best ${idx + 1}` : `Worst ${combined.length - idx}`,
+                idx < best.length
+                  ? `Best ${idx + 1}`
+                  : `Worst ${combined.length - idx}`,
                 `Look ${look.look}`,
                 `GR ${look.gr}`,
                 look.units,
@@ -520,7 +530,10 @@ export default function App() {
         label: 'Best and Worst Look by value',
         build: () => {
           const sorted = [...analysis.looks].sort((a, b) => b.value - a.value);
-          const combined = [...sorted.slice(0, 10), ...sorted.slice(-10)];
+          const best = sorted.slice(0, 10);
+          const worstCount = Math.max(0, Math.min(10, sorted.length - best.length));
+          const worst = worstCount > 0 ? sorted.slice(-worstCount) : [];
+          const combined = [...best, ...worst];
           return {
             title: 'Best and Worst Look by value',
             columns: ['Rank', 'Look', 'Garderobe', 'Value', 'Units'],
@@ -528,7 +541,9 @@ export default function App() {
               id: `bw-val-${idx}-${look.look}`,
               image: getLookPhoto(look),
               cells: [
-                idx < 10 ? `Best ${idx + 1}` : `Worst ${combined.length - idx}`,
+                idx < best.length
+                  ? `Best ${idx + 1}`
+                  : `Worst ${combined.length - idx}`,
                 `Look ${look.look}`,
                 `GR ${look.gr}`,
                 formatEuro(look.value),
@@ -696,9 +711,12 @@ export default function App() {
               size="sm"
               onClick={() => {
                 toast.info('Generating PDF with images…');
-                void exportSummaryPdf(analysis, {
+                exportSummaryPdf(analysis, {
                   title: 'Collection Summary',
                   subtitle: `Market: ${marketLabel}`,
+                }).catch((err) => {
+                  console.error(err);
+                  toast.error('Could not generate Summary PDF.');
                 });
               }}
             >
@@ -710,11 +728,14 @@ export default function App() {
               size="sm"
               onClick={() => {
                 toast.info('Building workbook…');
-                void exportFullExcel(
+                exportFullExcel(
                   analysis,
                   filteredOrders,
                   'garderobe-analysis.xlsx',
-                );
+                ).catch((err) => {
+                  console.error(err);
+                  toast.error('Could not generate Excel workbook.');
+                });
               }}
             >
               Full Excel

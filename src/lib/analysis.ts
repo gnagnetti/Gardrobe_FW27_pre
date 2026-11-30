@@ -15,7 +15,8 @@ import type {
   StyleStat,
   StyleTagItem,
 } from '../types/garderobe';
-import {sanitizeImageUrl} from './parsers';
+import {resolveTruthItemPhoto} from './defaultItemPhotos';
+import {normalizeDigits, sanitizeImageUrl} from './parsers';
 
 const RUSSIA_CIS_COUNTRIES = [
   'russia',
@@ -62,6 +63,17 @@ export function filterOrders(
 
 const normText = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ');
 const normAlpha = (v: string) => v.trim().toUpperCase().replace(/^0+/, '');
+
+export function compareLooksForDisplay(aLook: string, bLook: string): number {
+  const isNoPhoto = (v: string) => v.trim().toLowerCase() === 'no photo';
+  const aLast = isNoPhoto(aLook);
+  const bLast = isNoPhoto(bLook);
+  if (aLast !== bLast) return aLast ? 1 : -1;
+  return aLook.localeCompare(bLook, undefined, {
+    numeric: true,
+    sensitivity: 'base',
+  });
+}
 
 function getModelStems(name: string): string[] {
   const clean = normText(name);
@@ -184,6 +196,10 @@ export function analyzeCollection(
     if (ref.look && !firstIdxByLook.has(ref.look)) {
       firstIdxByLook.set(ref.look, idx);
     }
+    const shortColorDigits = normalizeDigits(ref.colorCode);
+    if (ref.styleNumber && shortColorDigits) {
+      pushTo(byKey, `${ref.styleNumber}|${shortColorDigits}`, idx);
+    }
     if (ref.key && ref.key !== '|') pushTo(byKey, ref.key, idx);
     const alphaStyle = ref.rawStyleNumber || normAlpha(ref.styleNumber);
     const alphaColor = ref.rawColorCode || normAlpha(ref.colorCode);
@@ -217,10 +233,13 @@ export function analyzeCollection(
     byBaseName,
   };
 
-  // Track primary unit/value attribution per RefRow index (avoiding double-counting)
-  // while marking all matching RefRows as matched for look completeness & image enrichment.
+  // Attribute ordered units/value to every matching RefRow look slot so shared
+  // items (e.g. across looks/garderobes) never show 0 pcs / € 0, while tracking
+  // deduplicated totals per Garderobe to avoid intra-garderobe double-counting.
   const unitsByRefIdx = new Map<number, number>();
   const valueByRefIdx = new Map<number, number>();
+  const unitsByGr = new Map<string, number>();
+  const valueByGr = new Map<string, number>();
   const imageByRefIdx = new Map<number, string>();
   const matchedFlagByRefIdx = new Set<number>();
 
@@ -250,20 +269,21 @@ export function analyzeCollection(
     if (matchedIndices.length > 0) {
       matchedUnits += order.units;
       matchedValue += order.value;
-      const primaryIdx = matchedIndices[0];
-      unitsByRefIdx.set(
-        primaryIdx,
-        (unitsByRefIdx.get(primaryIdx) ?? 0) + order.units,
-      );
-      valueByRefIdx.set(
-        primaryIdx,
-        (valueByRefIdx.get(primaryIdx) ?? 0) + order.value,
-      );
-      for (const idx of matchedIndices) {
+      const uniqueIndices = [...new Set(matchedIndices)];
+      const matchedGrs = new Set<string>();
+      for (const idx of uniqueIndices) {
+        unitsByRefIdx.set(idx, (unitsByRefIdx.get(idx) ?? 0) + order.units);
+        valueByRefIdx.set(idx, (valueByRefIdx.get(idx) ?? 0) + order.value);
         if (order.units > 0) matchedFlagByRefIdx.add(idx);
         if (order.image && !imageByRefIdx.has(idx)) {
           imageByRefIdx.set(idx, order.image);
         }
+        const ref = refRows[idx];
+        if (ref?.look && ref.gr) matchedGrs.add(ref.gr);
+      }
+      for (const gr of matchedGrs) {
+        unitsByGr.set(gr, (unitsByGr.get(gr) ?? 0) + order.units);
+        valueByGr.set(gr, (valueByGr.get(gr) ?? 0) + order.value);
       }
     } else if (reconciledCommercial) {
       matchedUnits += order.units;
@@ -272,13 +292,21 @@ export function analyzeCollection(
       const styleLabel = order.styleName || order.styleNumber || '—';
       const styleKey = getUnmatchedStyleKey(order);
       const uKey = `${styleLabel}||${order.styleNumber}||${order.colorName}`;
+      const orderTruthImg =
+        resolveTruthItemPhoto({
+          styleNumber: order.styleNumber || order.rawStyleNumber,
+          colorDigits: order.colorCode,
+          altColorCode: order.altColorCode,
+          key: order.key,
+          styleName: order.styleName,
+        }) || order.image;
       const existing = unmatchedMap.get(uKey) ?? {
         key: styleKey,
         styleName: styleLabel,
         styleNumber: order.rawStyleNumber || order.styleNumber || '—',
         colorName: order.colorName || order.colorCode || '—',
         category: order.category,
-        image: order.image,
+        image: orderTruthImg,
         units: 0,
         value: 0,
         reason: order.styleNumber
@@ -287,7 +315,11 @@ export function analyzeCollection(
       };
       existing.units += order.units;
       existing.value += order.value;
-      if (!existing.image && order.image) existing.image = order.image;
+      if (orderTruthImg && (!existing.image || orderTruthImg !== order.image)) {
+        existing.image = orderTruthImg;
+      } else if (!existing.image && order.image) {
+        existing.image = order.image;
+      }
       unmatchedMap.set(uKey, existing);
     }
   }
@@ -304,7 +336,14 @@ export function analyzeCollection(
   for (const [lookId, group] of byLook) {
     const sorted = [...group].sort((a, b) => a.ref.order - b.ref.order);
     const items: LookItem[] = sorted.map(({ref, idx}) => {
-      const resolvedPhoto = ref.photo || imageByRefIdx.get(idx) || '';
+      const truthPhoto = resolveTruthItemPhoto({
+        styleNumber: ref.styleNumber || ref.rawStyleNumber,
+        colorDigits: ref.key.split('|')[1] || ref.rawColorCode,
+        altColorCode: normalizeDigits(ref.colorCode),
+        key: ref.key,
+        styleName: ref.model,
+      });
+      const resolvedPhoto = truthPhoto || ref.photo || imageByRefIdx.get(idx) || '';
       const units = unitsByRefIdx.get(idx) ?? 0;
       const value = valueByRefIdx.get(idx) ?? 0;
       return {
@@ -335,6 +374,7 @@ export function analyzeCollection(
     looks.push({
       look: lookId,
       gr: sorted[0]?.ref.gr ?? '—',
+      fotolook: csvLookPhoto || fallbackLookPhoto,
       lookPhoto:
         userOverride ||
         csvLookPhoto ||
@@ -352,7 +392,7 @@ export function analyzeCollection(
     });
   }
 
-  looks.sort((a, b) => Number(a.look) - Number(b.look));
+  looks.sort((a, b) => compareLooksForDisplay(a.look, b.look));
 
   const byGr = new Map<string, LookAnalysis[]>();
   for (const look of looks) {
@@ -369,10 +409,16 @@ export function analyzeCollection(
       completeness:
         grLooks.reduce((sum, l) => sum + l.completeness, 0) /
         (grLooks.length || 1),
-      units: grLooks.reduce((sum, l) => sum + l.units, 0),
-      value: grLooks.reduce((sum, l) => sum + l.value, 0),
+      units: unitsByGr.get(gr) ?? 0,
+      value: valueByGr.get(gr) ?? 0,
     }))
-    .sort((a, b) => b.units - a.units);
+    .sort(
+      (a, b) =>
+        b.completeness - a.completeness ||
+        b.units - a.units ||
+        b.value - a.value ||
+        a.gr.localeCompare(b.gr, undefined, {numeric: true}),
+    );
 
   const unmatchedItems = [...unmatchedMap.values()].sort(
     (a, b) => b.units - a.units,
@@ -580,19 +626,27 @@ export function rankStylesByTags(
     if (!tags.some((t) => selected.has(t))) continue;
 
     const itemKey = o.key || `${o.styleName}|${o.colorName}`;
+    const truthPhoto = resolveTruthItemPhoto({
+      styleNumber: o.styleNumber || o.rawStyleNumber,
+      colorDigits: o.colorCode,
+      altColorCode: o.altColorCode,
+      key: o.key,
+      styleName: o.styleName || ref?.model,
+    });
+    const bestPhoto = truthPhoto || ref?.photo || o.image || '';
     const entry = map.get(itemKey) ?? {
       key: itemKey,
       model: ref?.model || o.styleName || o.styleNumber || '—',
       category: o.category || ref?.specifica || '—',
       color: o.colorName || ref?.colorCode || o.colorCode || '—',
-      photo: o.image || ref?.photo || '',
+      photo: bestPhoto,
       tags: [],
       units: 0,
       value: 0,
     };
     entry.units += o.units;
     entry.value += o.origValue;
-    if (!entry.photo) entry.photo = o.image || ref?.photo || '';
+    if (!entry.photo && bestPhoto) entry.photo = bestPhoto;
     for (const tag of tags) {
       if (!entry.tags.includes(tag)) entry.tags.push(tag);
     }
@@ -620,6 +674,15 @@ export function aggregateStyles(
   const map = new Map<string, StyleStat>();
   for (const o of orders) {
     const name = o.styleName || o.styleNumber || '—';
+    const truthPhoto = resolveTruthItemPhoto({
+      styleNumber: o.styleNumber || o.rawStyleNumber,
+      colorDigits: o.colorCode,
+      altColorCode: o.altColorCode,
+      key: o.key,
+      styleName: o.styleName,
+    });
+    const resolvedPhoto =
+      truthPhoto || photoByStyle.get(o.styleNumber) || o.image || '';
     const entry = map.get(name) ?? {
       styleName: name,
       styleNumber: o.styleNumber,
@@ -631,8 +694,7 @@ export function aggregateStyles(
     };
     entry.units += o.units;
     entry.value += o.origValue;
-    if (!entry.image && o.image) entry.image = o.image;
-    if (!entry.image) entry.image = photoByStyle.get(o.styleNumber) ?? '';
+    if (!entry.image && resolvedPhoto) entry.image = resolvedPhoto;
     if (entry.gr === '—') entry.gr = grByStyle.get(o.styleNumber) ?? '—';
     map.set(name, entry);
   }
@@ -705,13 +767,22 @@ export function aggregateStyleColors(
       value: 0,
       share: 0,
     };
+    const truthPhoto = resolveTruthItemPhoto({
+      styleNumber: o.styleNumber || o.rawStyleNumber,
+      colorDigits: o.colorCode,
+      altColorCode: o.altColorCode,
+      key: o.key,
+      styleName: o.styleName,
+    });
+    const resolvedPhoto =
+      truthPhoto ||
+      photoByKey.get(o.key) ||
+      photoByStyle.get(o.styleNumber) ||
+      o.image ||
+      '';
     entry.units += o.units;
     entry.value += o.origValue;
-    if (!entry.image && o.image) entry.image = o.image;
-    if (!entry.image) {
-      entry.image =
-        photoByKey.get(o.key) ?? photoByStyle.get(o.styleNumber) ?? '';
-    }
+    if (!entry.image && resolvedPhoto) entry.image = resolvedPhoto;
     if (entry.gr === '—' && gr !== '—') entry.gr = gr;
     map.set(composite, entry);
   }

@@ -68,7 +68,7 @@ export function SanityCheckModal({
   const handleExportUnmatched = () => {
     if (!report?.unmatchedItems.length) return;
     toast.info('Building unmatched styles workbook…');
-    void exportTableExcel(
+    exportTableExcel(
       'Unmatched Styles',
       ['Style Name', 'Style #', 'Color', 'Category', 'Units', 'Value (€)', 'Reason'],
       report.unmatchedItems.map((item, idx) => ({
@@ -85,19 +85,22 @@ export function SanityCheckModal({
         ],
       })),
       'garderobe-unmatched-styles.xlsx',
-    );
+    ).catch((err) => {
+      console.error(err);
+      toast.error('Could not export unmatched styles.');
+    });
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-4xl overflow-y-auto">
-        <DialogHeader>
+      <DialogContent expandable className="flex flex-col gap-3 overflow-hidden">
+        <DialogHeader className="shrink-0 pr-16">
           <p className="eyebrow">Data integrity</p>
           <DialogTitle className="font-display text-3xl">Sanity Check</DialogTitle>
         </DialogHeader>
 
         {report ? (
-          <div>
+          <div className="min-h-0 flex-1 overflow-y-auto pr-2">
             <p
               className={cn(
                 'mb-4 font-display text-2xl',

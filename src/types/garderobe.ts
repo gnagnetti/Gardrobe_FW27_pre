@@ -53,6 +53,7 @@ export interface LookItem {
 export interface LookAnalysis {
   look: string;
   gr: string;
+  fotolook: string;
   lookPhoto: string;
   items: LookItem[];
   apparelTotal: number;

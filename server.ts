@@ -11,20 +11,31 @@ const isProd = process.env.NODE_ENV === 'production';
 
 function isBlockedHostname(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const normalized = lower.startsWith('::ffff:') ? lower.slice(7) : lower;
   if (
-    lower === 'localhost' ||
-    lower === '127.0.0.1' ||
-    lower === '0.0.0.0' ||
-    lower === '::1' ||
-    lower.endsWith('.local') ||
-    lower.endsWith('.internal')
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '0.0.0.0' ||
+    normalized === '::1' ||
+    normalized === '::' ||
+    normalized.endsWith('.local') ||
+    normalized.endsWith('.internal') ||
+    normalized.startsWith('fe80:') ||
+    normalized.startsWith('fc') ||
+    normalized.startsWith('fd')
   ) {
     return true;
   }
-  if (/^10\./.test(lower) || /^192\.168\./.test(lower) || /^169\.254\./.test(lower)) {
+  if (
+    /^0\./.test(normalized) ||
+    /^127\./.test(normalized) ||
+    /^10\./.test(normalized) ||
+    /^192\.168\./.test(normalized) ||
+    /^169\.254\./.test(normalized)
+  ) {
     return true;
   }
-  const match172 = lower.match(/^172\.(\d+)\./);
+  const match172 = normalized.match(/^172\.(\d+)\./);
   if (match172) {
     const second = Number(match172[1]);
     if (second >= 16 && second <= 31) return true;
