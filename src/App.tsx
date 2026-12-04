@@ -1,9 +1,12 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
+import {Briefcase} from 'lucide-react';
 import {Toaster, toast} from 'sonner';
 import {GarderobeDetailModal} from './components/GarderobeDetailModal';
+import {ProductManagerModal} from './components/ProductManagerModal';
 import {RankingTableModal} from './components/RankingTableModal';
 import {SanityCheckModal} from './components/SanityCheckModal';
 import {StyleTagModal} from './components/StyleTagModal';
+import {UploadOrderXlsModal} from './components/UploadOrderXlsModal';
 import {
   Button,
   DropdownMenu,
@@ -27,14 +30,20 @@ import {
   verifyStyleAggregation,
   verifyStyleColorAggregation,
 } from './lib/analysis';
-import {exportFullExcel, exportSummaryPdf} from './lib/exporters';
+import {
+  exportFullExcel,
+  exportOrderedLooksPdf,
+  exportSummaryPdf,
+} from './lib/exporters';
 import {DEFAULT_LOOK_PHOTOS} from './lib/defaultLookPhotos';
 import {
   STORAGE_KEY,
   formatEuro,
   normalizeRefRows,
-  parseOrderXlsx,
+  parseOrderFile,
+  parseOrderXlsBatch,
   parseReferenceCsv,
+  revokeEmbeddedBlobUrls,
   sanitizeImageUrl,
 } from './lib/parsers';
 import {createSampleDataset} from './lib/sampleData';
@@ -76,6 +85,9 @@ export default function App() {
   const [sanityOpen, setSanityOpen] = useState(false);
   const [activeTable, setActiveTable] = useState<ReportTableData | null>(null);
   const [styleTagOpen, setStyleTagOpen] = useState(false);
+  const [orderedLooksBusy, setOrderedLooksBusy] = useState(false);
+  const [uploadOrderXlsOpen, setUploadOrderXlsOpen] = useState(false);
+  const [pmOpen, setPmOpen] = useState(false);
   const [customMappings, setCustomMappings] = useState<CustomMappingMap>({});
   const [lookPhotoOverrides, setLookPhotoOverrides] = useState<LookPhotoMap>({});
   const [isSampleMode, setIsSampleMode] = useState(false);
@@ -173,6 +185,25 @@ export default function App() {
 
   const uniqueCountries = useMemo(() => getUniqueCountries(orders), [orders]);
 
+  const loadedRetailers = useMemo(() => {
+    const names = new Set<string>();
+    for (const o of orders) {
+      const r = o.retailer?.trim();
+      if (r && r !== '—') names.add(r);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [orders]);
+
+  const loadedRetailersSummary = useMemo(() => {
+    if (orders.length === 0) return '';
+    if (loadedRetailers.length > 8) return 'More than 8 orders';
+    if (loadedRetailers.length === 1) return `Retailer: ${loadedRetailers[0]}`;
+    if (loadedRetailers.length > 1) {
+      return `Retailers: ${loadedRetailers.join(' · ')}`;
+    }
+    return '';
+  }, [orders.length, loadedRetailers]);
+
   const countryOptions = useMemo(() => {
     const list = [...uniqueCountries];
     const russiaIdx = list.findIndex((c) => c.toLowerCase() === 'russia');
@@ -240,6 +271,13 @@ export default function App() {
       return;
     }
 
+    if (parsed.length === 0) {
+      toast.error(
+        'No valid reference rows found in this CSV. Expected ";" separated columns (Modello, Look, Garderobe).',
+      );
+      return;
+    }
+
     setIsSampleMode(false);
     setSelectedGarderobeGr(null);
     setActiveTable(null);
@@ -255,13 +293,19 @@ export default function App() {
   async function handleOrderUpload(file: File) {
     let parsed: {rows: OrderRow[]; stats: OrderStats};
     try {
-      parsed = await parseOrderXlsx(await file.arrayBuffer());
+      parsed = await parseOrderFile(file);
     } catch (err) {
       console.error(err);
-      toast.error('Could not read this Excel order file.');
+      toast.error('Could not read this order file (.xlsx, .xls, .csv, or .pdf).');
       return;
     }
 
+    if (parsed.rows.length === 0) {
+      toast.error('No valid order rows with positive units found in this file.');
+      return;
+    }
+
+    setIsSampleMode(false);
     setSelectedGarderobeGr(null);
     setActiveTable(null);
     setOrders(parsed.rows);
@@ -273,9 +317,33 @@ export default function App() {
     );
   }
 
+  async function handleOrderXlsBatchImport(files: File[]) {
+    const merged = await parseOrderXlsBatch(files);
+    setIsSampleMode(false);
+    setSelectedGarderobeGr(null);
+    setActiveTable(null);
+    setOrders(merged.rows);
+    setOrderStats(merged.stats);
+    setArea('all');
+    setCountry(null);
+    const retailerInfo = merged.retailers.length
+      ? ` · ${merged.retailers.join(', ')}`
+      : '';
+    const refNotice =
+      refRows.length === 0
+        ? ' Upload Reference Database (.csv) to complete matching.'
+        : '';
+    toast.success(
+      `${merged.fileCount} Order xls ${merged.fileCount === 1 ? 'file' : 'files'} imported — ${merged.rows.length} rows, ${merged.stats.fileUnits} pcs (${formatEuro(merged.stats.fileValue)})${retailerInfo}.${refNotice}`,
+    );
+  }
+
   function handleLoadSample() {
+    revokeEmbeddedBlobUrls();
     const sample = createSampleDataset();
     setIsSampleMode(true);
+    setSelectedGarderobeGr(null);
+    setActiveTable(null);
     setRefRows(sample.refRows);
     setOrders(sample.orders);
     setOrderStats(sample.stats);
@@ -455,8 +523,9 @@ export default function App() {
     sortBy: 'units' | 'value',
   ): ReportTableData => {
     const sorted = [...styleStats].sort((a, b) => b[sortBy] - a[sortBy]);
-    const top = sorted.slice(0, 15);
-    const bottom = sorted.length > 20 ? sorted.slice(-5) : [];
+    const top = sorted.slice(0, 30);
+    const worstCount = Math.max(0, Math.min(5, sorted.length - top.length));
+    const bottom = worstCount > 0 ? sorted.slice(-worstCount) : [];
 
     const toRow = (
       item: (typeof styleStats)[number],
@@ -503,26 +572,46 @@ export default function App() {
         label: 'Best and Worst Look by pcs',
         build: () => {
           const sorted = [...analysis.looks].sort((a, b) => b.units - a.units);
-          const best = sorted.slice(0, 10);
-          const worstCount = Math.max(0, Math.min(10, sorted.length - best.length));
+          const best = sorted.slice(0, 30);
+          const worstCount = Math.max(0, Math.min(5, sorted.length - best.length));
           const worst = worstCount > 0 ? sorted.slice(-worstCount) : [];
-          const combined = [...best, ...worst];
           return {
             title: 'Best and Worst Look by pcs',
             columns: ['Rank', 'Look', 'Garderobe', 'Units', 'Value'],
-            rows: combined.map((look, idx) => ({
-              id: `bw-pcs-${idx}-${look.look}`,
-              image: getLookPhoto(look),
-              cells: [
-                idx < best.length
-                  ? `Best ${idx + 1}`
-                  : `Worst ${combined.length - idx}`,
-                `Look ${look.look}`,
-                `GR ${look.gr}`,
-                look.units,
-                formatEuro(look.value),
-              ],
-            })),
+            rows: [
+              ...best.map((look, idx) => ({
+                id: `bw-pcs-best-${idx}-${look.look}`,
+                image: getLookPhoto(look),
+                cells: [
+                  `Best ${idx + 1}`,
+                  `Look ${look.look}`,
+                  `GR ${look.gr}`,
+                  look.units,
+                  formatEuro(look.value),
+                ],
+              })),
+              ...(worst.length
+                ? [
+                    {
+                      id: 'bw-pcs-sep',
+                      image: '',
+                      variant: 'separator' as const,
+                      cells: [`Bottom ${worst.length} — lowest performers`],
+                    },
+                    ...worst.map((look, idx) => ({
+                      id: `bw-pcs-worst-${idx}-${look.look}`,
+                      image: getLookPhoto(look),
+                      cells: [
+                        `Worst ${worst.length - idx}`,
+                        `Look ${look.look}`,
+                        `GR ${look.gr}`,
+                        look.units,
+                        formatEuro(look.value),
+                      ],
+                    })),
+                  ]
+                : []),
+            ],
           };
         },
       },
@@ -530,26 +619,46 @@ export default function App() {
         label: 'Best and Worst Look by value',
         build: () => {
           const sorted = [...analysis.looks].sort((a, b) => b.value - a.value);
-          const best = sorted.slice(0, 10);
-          const worstCount = Math.max(0, Math.min(10, sorted.length - best.length));
+          const best = sorted.slice(0, 30);
+          const worstCount = Math.max(0, Math.min(5, sorted.length - best.length));
           const worst = worstCount > 0 ? sorted.slice(-worstCount) : [];
-          const combined = [...best, ...worst];
           return {
             title: 'Best and Worst Look by value',
             columns: ['Rank', 'Look', 'Garderobe', 'Value', 'Units'],
-            rows: combined.map((look, idx) => ({
-              id: `bw-val-${idx}-${look.look}`,
-              image: getLookPhoto(look),
-              cells: [
-                idx < best.length
-                  ? `Best ${idx + 1}`
-                  : `Worst ${combined.length - idx}`,
-                `Look ${look.look}`,
-                `GR ${look.gr}`,
-                formatEuro(look.value),
-                look.units,
-              ],
-            })),
+            rows: [
+              ...best.map((look, idx) => ({
+                id: `bw-val-best-${idx}-${look.look}`,
+                image: getLookPhoto(look),
+                cells: [
+                  `Best ${idx + 1}`,
+                  `Look ${look.look}`,
+                  `GR ${look.gr}`,
+                  formatEuro(look.value),
+                  look.units,
+                ],
+              })),
+              ...(worst.length
+                ? [
+                    {
+                      id: 'bw-val-sep',
+                      image: '',
+                      variant: 'separator' as const,
+                      cells: [`Bottom ${worst.length} — lowest performers`],
+                    },
+                    ...worst.map((look, idx) => ({
+                      id: `bw-val-worst-${idx}-${look.look}`,
+                      image: getLookPhoto(look),
+                      cells: [
+                        `Worst ${worst.length - idx}`,
+                        `Look ${look.look}`,
+                        `GR ${look.gr}`,
+                        formatEuro(look.value),
+                        look.units,
+                      ],
+                    })),
+                  ]
+                : []),
+            ],
           };
         },
       },
@@ -610,7 +719,7 @@ export default function App() {
       <input
         ref={xlsxInputRef}
         type="file"
-        accept=".xlsx,.xls"
+        accept=".xlsx,.xls,.csv,.pdf"
         hidden
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -619,11 +728,18 @@ export default function App() {
         }}
       />
 
-      <header className="mx-auto max-w-6xl px-6 pb-10 pt-16 text-center">
+      <header
+        className={`mx-auto max-w-6xl px-6 pb-10 pt-16 text-center ${pmOpen ? 'no-print' : ''}`}
+      >
         <p className="eyebrow">Collection Intelligence</p>
         <h1 className="mt-4 font-display text-6xl tracking-tight md:text-7xl">
           Garderobe
         </h1>
+        {loadedRetailersSummary && (
+          <p className="mx-auto mt-3 max-w-2xl text-xs font-medium tracking-[0.18em] uppercase text-gold">
+            {loadedRetailersSummary}
+          </p>
+        )}
         <div className="mx-auto my-6 h-px w-64 bg-gold" />
         <p className="mx-auto max-w-xl text-muted-foreground">
           Cross-reference your collection index with a buyer order to reveal
@@ -638,7 +754,14 @@ export default function App() {
             Upload Reference Database (.csv)
           </Button>
           <Button onClick={() => xlsxInputRef.current?.click()}>
-            Upload Order (.xlsx)
+            Upload Production
+          </Button>
+          <Button
+            variant="outline"
+            className="border-gold/70 hover:border-gold"
+            onClick={() => setUploadOrderXlsOpen(true)}
+          >
+            Upload Order xls
           </Button>
         </div>
 
@@ -740,12 +863,23 @@ export default function App() {
             >
               Full Excel
             </Button>
+
+            <Button
+              size="sm"
+              className="border border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5] hover:bg-[#13203B]"
+              onClick={() => setPmOpen(true)}
+            >
+              <Briefcase className="h-3.5 w-3.5" />
+              Product Manager
+            </Button>
           </div>
         )}
       </header>
 
       {hasData ? (
-        <div className="mx-auto max-w-6xl px-6 pb-24">
+        <div
+          className={`mx-auto max-w-6xl px-6 pb-24 ${pmOpen ? 'no-print' : ''}`}
+        >
           <h2 className="mb-6 text-center font-display text-3xl tracking-[0.2em]">
             {analysis.retailers} RETAILERS{' '}
             <span className="text-gold tabular-nums">
@@ -807,6 +941,38 @@ export default function App() {
             >
               Best and Worst Style by StyleTag
             </Button>
+            <Button
+              size="sm"
+              disabled={orderedLooksBusy}
+              className="bg-secondary-foreground text-secondary shadow-sm hover:bg-secondary-foreground/90"
+              onClick={() => {
+                if (orderedLooksBusy) return;
+                setOrderedLooksBusy(true);
+                toast.info('Generating Ordered Looks PDF with images…');
+                exportOrderedLooksPdf(analysis.looks, {
+                  title: 'Ordered Looks Report',
+                  subtitle: `Market: ${marketLabel}`,
+                })
+                  .then((res) => {
+                    if (res.exportedCount === 0) {
+                      toast.info('No ordered looks found in the active market filter.');
+                    } else {
+                      toast.success(
+                        `Downloaded PDF with ${res.exportedCount} ordered looks.`,
+                      );
+                    }
+                  })
+                  .catch((err) => {
+                    console.error(err);
+                    toast.error('Could not generate Ordered Looks PDF.');
+                  })
+                  .finally(() => {
+                    setOrderedLooksBusy(false);
+                  });
+              }}
+            >
+              {orderedLooksBusy ? 'Generating PDF…' : 'Ordered Looks PDF'}
+            </Button>
           </div>
 
           <div className="mt-10 grid gap-4 md:grid-cols-2">
@@ -836,10 +1002,34 @@ export default function App() {
         </div>
       ) : (
         <div className="pb-24 text-center">
-          <p className="text-sm text-muted-foreground">
-            Upload the collection reference (.csv) and a buyer order (.xlsx) to
-            begin.
-          </p>
+          {orders.length > 0 && refRows.length === 0 ? (
+            <div className="mx-auto mb-3 max-w-lg border border-amber-300 bg-amber-50/70 px-4 py-3 text-xs text-amber-900">
+              Order loaded ({orders.length} rows ·{' '}
+              {(
+                orderStats?.fileUnits ??
+                orders.reduce((sum, o) => sum + o.units, 0)
+              ).toLocaleString('it-IT')}{' '}
+              pcs ·{' '}
+              {formatEuro(
+                orderStats?.fileValue ??
+                  orders.reduce((sum, o) => sum + o.value, 0),
+              )}
+              ). Upload the Reference Database (.csv) above to match looks and
+              start analysis.
+            </div>
+          ) : refRows.length > 0 && orders.length === 0 ? (
+            <div className="mx-auto mb-3 max-w-lg border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
+              Reference Database ready ({refRows.length} items). Use{' '}
+              <strong className="text-foreground">Upload Production</strong> or{' '}
+              <strong className="text-foreground">Upload Order xls</strong> to
+              analyze buyer orders.
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Upload the collection reference (.csv) and a production or buyer
+              order (.xls, .xlsx, .csv, or .pdf) to begin.
+            </p>
+          )}
           <button
             type="button"
             onClick={handleLoadSample}
@@ -907,6 +1097,21 @@ export default function App() {
         table={activeTable}
         subtitle={`Market: ${marketLabel}`}
         onOpenChange={(open) => !open && setActiveTable(null)}
+      />
+
+      <ProductManagerModal
+        open={pmOpen}
+        onOpenChange={setPmOpen}
+        orders={filteredOrders}
+        refRows={refRows}
+        analysis={analysis}
+        marketLabel={marketLabel}
+      />
+
+      <UploadOrderXlsModal
+        open={uploadOrderXlsOpen}
+        onOpenChange={setUploadOrderXlsOpen}
+        onImportFiles={handleOrderXlsBatchImport}
       />
     </main>
   );

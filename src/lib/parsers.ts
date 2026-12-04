@@ -1,7 +1,13 @@
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
-import type {OrderRow, OrderStats, RefRow} from '../types/garderobe';
+import type {
+  OrderRow,
+  OrderStats,
+  RefRow,
+  SellOutColumnMap,
+  SellOutParsedDataset,
+} from '../types/garderobe';
 import {expandScientificNotation, resolveTruthItemPhoto} from './defaultItemPhotos';
 import {DEFAULT_LOOK_PHOTOS} from './defaultLookPhotos';
 
@@ -33,6 +39,16 @@ export const cleanStr = (v: unknown): string => String(v ?? '').trim();
 
 export const normalizeDigits = (v: string): string =>
   expandScientificNotation(v).replace(/\D/g, '').replace(/^0+/, '');
+
+export function extractColorDigitsFromLabel(raw: string): string {
+  const s = cleanStr(raw);
+  if (!s) return '';
+  const parenMatch = s.match(/\((\d[\d\s]*)\)\s*$/);
+  if (parenMatch?.[1]) {
+    return normalizeDigits(parenMatch[1]);
+  }
+  return normalizeDigits(s);
+}
 
 export const normalizeAlphaNum = (v: string): string =>
   v.trim().toUpperCase().replace(/^0+/, '');
@@ -93,6 +109,25 @@ export function normalizeRefRows(rows: RefRow[]): RefRow[] {
       lookPhoto,
     };
   });
+}
+
+export function isNumericColorToken(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return true;
+  return /^[0-9.,+\-\s]+(?:e[+\-]?\d+)?$/i.test(s);
+}
+
+export function pickDescriptiveColorLabel(
+  rawColorCode: string,
+  rawColorName: string,
+): string {
+  const code = cleanStr(rawColorCode);
+  const name = cleanStr(rawColorName);
+  // In JOOR exports Color Code holds the descriptive text (e.g. "Prugna(2421)")
+  // while Color Name is often a numeric/scientific ID ("2,421E+11").
+  if (code && /[a-zA-ZÀ-ÿ]/.test(code)) return code;
+  if (name && !isNumericColorToken(name)) return name;
+  return code || name;
 }
 
 function detectCsvDelimiter(csvText: string): string {
@@ -184,12 +219,24 @@ export function parseReferenceCsv(csvText: string): RefRow[] {
       splitRawColor || (!isFotoUrl && rawFoto ? rawFoto.replace(/^\|+/, '') : '');
     const styleNumber = normalizeDigits(rawStyle);
     const rawStyleNumber = normalizeAlphaNum(rawStyle);
-    const colorDisplay = pickField(row, ['colore', 'Color', 'Colore', 'Color Name']);
+    const rawColorCodeField = pickField(row, ['Color Code', 'Color #']);
+    const rawColorNameField = pickField(row, ['colore', 'Color', 'Colore', 'Color Name']);
+    const colorDisplay = pickDescriptiveColorLabel(rawColorCodeField, rawColorNameField);
     const colorDigits =
-      normalizeDigits(rawColor) || normalizeDigits(colorDisplay);
+      normalizeDigits(rawColor) ||
+      normalizeDigits(rawColorNameField) ||
+      normalizeDigits(rawColorCodeField);
     const rawColorCode =
-      normalizeAlphaNum(rawColor) || normalizeAlphaNum(colorDisplay);
-    const specifica = pickField(row, ['specifica', 'Category', 'Specifica']);
+      normalizeAlphaNum(rawColor) ||
+      normalizeAlphaNum(rawColorCodeField) ||
+      normalizeAlphaNum(rawColorNameField);
+    const specifica = pickField(row, [
+      'specifica',
+      'Specifica',
+      'Silhouette',
+      'Category2',
+      'Category',
+    ]);
     const photo =
       resolveTruthItemPhoto({
         identifier: rawIdentifier,
@@ -217,6 +264,14 @@ export function parseReferenceCsv(csvText: string): RefRow[] {
       'tag',
     ]);
 
+    const drop = pickField(row, [
+      'Drop',
+      'Vestibilità',
+      'Vestibilita',
+      'Fit',
+      'Linea',
+    ]);
+
     const resolvedLookPhoto =
       rawLookPhoto || (look ? DEFAULT_LOOK_PHOTOS[look] ?? '' : '');
 
@@ -237,6 +292,7 @@ export function parseReferenceCsv(csvText: string): RefRow[] {
         specifica.toLowerCase().includes(kw),
       ),
       styleTag,
+      drop: drop || undefined,
     });
   }
 
@@ -257,16 +313,24 @@ function normalizeHeaderLabel(h: string): string {
   return h.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-function findHeaderIndex(headers: string[], candidates: string[]): number {
+function findHeaderIndex(
+  headers: string[],
+  candidates: string[],
+  excludeIndices: number[] = [],
+): number {
+  const excluded = new Set(excludeIndices);
   const lowered = headers.map(normalizeHeaderLabel);
   for (const name of candidates) {
-    const idx = lowered.indexOf(name.toLowerCase());
+    const target = name.toLowerCase();
+    const idx = lowered.findIndex((h, i) => !excluded.has(i) && h === target);
     if (idx >= 0) return idx;
   }
   for (const name of candidates) {
     const target = name.toLowerCase();
     const idx = lowered.findIndex(
-      (h) => h.startsWith(`${target} (`) || h.startsWith(`${target}:`),
+      (h, i) =>
+        !excluded.has(i) &&
+        (h.startsWith(`${target} (`) || h.startsWith(`${target}:`)),
     );
     if (idx >= 0) return idx;
   }
@@ -382,15 +446,36 @@ function extractUrlFromCell(
   return '';
 }
 
+let activeEmbeddedBlobUrls: string[] = [];
+
+export function revokeEmbeddedBlobUrls() {
+  for (const url of activeEmbeddedBlobUrls) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  }
+  activeEmbeddedBlobUrls = [];
+}
+
 async function extractEmbeddedRowImages(
   buffer: ArrayBuffer,
   imageColIdx: number,
+  targetSheetName?: string,
+  preserveBlobUrls = false,
 ): Promise<Map<number, string>> {
+  if (!preserveBlobUrls) {
+    revokeEmbeddedBlobUrls();
+  }
   const byRow = new Map<number, string>();
   try {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buffer);
-    const ws = wb.worksheets[0];
+    const ws =
+      (targetSheetName ? wb.getWorksheet(targetSheetName) : undefined) ??
+      wb.worksheets.find((s) => s.name.trim().toLowerCase() === 'ag-grid') ??
+      wb.worksheets[0];
     if (!ws) return byRow;
 
     const images = ws.getImages();
@@ -424,6 +509,7 @@ async function extractEmbeddedRowImages(
           : new Uint8Array(media.buffer as Uint8Array);
       const blob = new Blob([bytes], {type: mime});
       const blobUrl = URL.createObjectURL(blob);
+      activeEmbeddedBlobUrls.push(blobUrl);
 
       if (!byRow.has(rowIdx) || colIdx === imageColIdx) {
         byRow.set(rowIdx, blobUrl);
@@ -435,51 +521,173 @@ async function extractEmbeddedRowImages(
   return byRow;
 }
 
-export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
-  rows: OrderRow[];
-  stats: OrderStats;
-}> {
-  const wb = XLSX.read(buffer, {type: 'array'});
-  const sheetName = wb.SheetNames[0];
-  const sheet = wb.Sheets[sheetName];
-  const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-    header: 1,
-    defval: null,
-  });
+const ORDER_HEADER_KEYS = new Set([
+  'style number',
+  'style #',
+  'style code',
+  'style name',
+  'units',
+  'qty',
+  'quantity',
+  'extended wholesale',
+  'total wholesale',
+  'color code',
+  'modello',
+  'quantità',
+]);
 
-  let headerRowIdx = 0;
-  for (let r = 0; r < Math.min(25, rawRows.length); r++) {
-    const candidate = (rawRows[r] ?? []).map((h) =>
-      normalizeHeaderLabel(String(h ?? '')),
-    );
+function countOrderHeaderMatches(row: unknown[]): number {
+  let matches = 0;
+  for (const cell of row) {
+    const label = normalizeHeaderLabel(String(cell ?? ''));
+    if (!label) continue;
+    for (const key of ORDER_HEADER_KEYS) {
+      if (
+        label === key ||
+        label.startsWith(`${key} (`) ||
+        label.startsWith(`${key}:`)
+      ) {
+        matches++;
+        break;
+      }
+    }
+  }
+  return matches;
+}
+
+function findOrderHeaderRowIndex(rawRows: unknown[][]): number {
+  let singleMatchIdx = -1;
+  for (let r = 0; r < Math.min(40, rawRows.length); r++) {
+    const matches = countOrderHeaderMatches(rawRows[r] ?? []);
+    if (matches >= 2) return r;
+    if (matches === 1 && singleMatchIdx < 0) singleMatchIdx = r;
+  }
+  return singleMatchIdx >= 0 ? singleMatchIdx : 0;
+}
+
+function extractRetailerFromFileName(fileName?: string): string {
+  if (!fileName) return '';
+  const base = fileName.replace(/\.[^.]+$/, '');
+  const joorMatch = base.match(/Luisa[-_\s]Spagnoli[-_\s](.+)$/i);
+  if (joorMatch?.[1]) {
+    const cleaned = joorMatch[1]
+      .replace(/__\d+__[a-f0-9]+$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
+function extractOrderSheetMetadata(
+  rawRows: unknown[][],
+  headerRowIdx: number,
+  fileName?: string,
+): {retailer: string; country: string} {
+  let retailer = '';
+  let country = '';
+
+  for (let r = 0; r < headerRowIdx; r++) {
+    const row = rawRows[r] ?? [];
+    const label = normalizeHeaderLabel(String(row[0] ?? '')).replace(/:$/, '');
+    if (!label) continue;
+
+    const firstVal = () => {
+      const direct = cleanStr(row[1]);
+      if (direct) return direct;
+      for (let c = 2; c < Math.min(6, row.length); c++) {
+        const candidate = cleanStr(row[c]);
+        if (candidate) return candidate;
+      }
+      return '';
+    };
+
     if (
-      candidate.includes('style number') ||
-      candidate.includes('style #') ||
-      candidate.includes('style code') ||
-      candidate.includes('style name') ||
-      candidate.includes('units') ||
-      candidate.includes('qty') ||
-      candidate.includes('quantity') ||
-      candidate.includes('extended wholesale') ||
-      candidate.includes('modello') ||
-      candidate.includes('quantità')
+      !retailer &&
+      ['retailer', 'buyer', 'customer', 'account', 'account name', 'cliente'].includes(
+        label,
+      )
     ) {
-      headerRowIdx = r;
-      break;
+      retailer = firstVal();
+    } else if (
+      !country &&
+      ['country', 'ship country', 'market', 'area', 'paese'].includes(label)
+    ) {
+      country = firstVal();
     }
   }
 
+  if (!retailer) {
+    retailer = extractRetailerFromFileName(fileName);
+  }
+
+  return {retailer, country};
+}
+
+const SUMMARY_ROW_RE =
+  /^(total|grand total|subtotal|sub-total|totale|totale generale|somma)$/i;
+
+function parseOrderMatrix(
+  rawRows: unknown[][],
+  sheet?: XLSX.WorkSheet,
+  embeddedByRow?: Map<number, string>,
+  rowOffset = 0,
+  options?: {fileName?: string},
+): {
+  rows: OrderRow[];
+  stats: OrderStats;
+} {
+  const headerRowIdx = findOrderHeaderRowIndex(rawRows);
   const headers = (rawRows[headerRowIdx] ?? []).map((h) => String(h ?? ''));
+  const sheetMeta = extractOrderSheetMetadata(
+    rawRows,
+    headerRowIdx,
+    options?.fileName,
+  );
+
+  const readCell = (rowIdx: number, colIdx: number, rowArr: unknown[]): unknown =>
+    sheet
+      ? readCellRaw(sheet, rowIdx + rowOffset, colIdx, rowArr)
+      : colIdx >= 0
+        ? rowArr[colIdx]
+        : null;
+
+  const valueColIdx = findHeaderIndex(headers, [
+    'Extended Wholesale',
+    'Ext. Wholesale',
+    'Ext Wholesale',
+    'Net Extended Wholesale',
+    'Total Wholesale',
+    'Wholesale Total',
+    'Final Total Wholesale',
+    'Extended Price',
+    'Total Value',
+    'Total Amount',
+    'Value',
+    'Wholesale',
+    'Amount',
+    'Importo',
+    'Valore',
+    'Totale',
+  ]);
+
   const col = {
     image: findHeaderIndex(headers, [
       'Image',
       'Style Image',
+      'Style Image URL_1',
       'Photo',
       'Foto',
       'Image URL',
       'Picture',
     ]),
-    styleName: findHeaderIndex(headers, ['Style Name', 'Model', 'Model Name', 'Style', 'Modello']),
+    styleName: findHeaderIndex(headers, [
+      'Style Name',
+      'Model',
+      'Model Name',
+      'Style',
+      'Modello',
+    ]),
     styleNumber: findHeaderIndex(headers, [
       'Style Number',
       'Style #',
@@ -504,23 +712,7 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       'Qta',
       'Pezzi',
     ]),
-    value: findHeaderIndex(headers, [
-      'Extended Wholesale',
-      'Ext. Wholesale',
-      'Ext Wholesale',
-      'Net Extended Wholesale',
-      'Total Wholesale',
-      'Wholesale Total',
-      'Extended Price',
-      'Total Value',
-      'Total Amount',
-      'Value',
-      'Wholesale',
-      'Amount',
-      'Importo',
-      'Valore',
-      'Totale',
-    ]),
+    value: valueColIdx,
     origValue: findHeaderIndex(headers, [
       'Original Ext. Wholesale',
       'Original Extended Wholesale',
@@ -528,19 +720,26 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       'Original Wholesale',
       'Gross Wholesale',
     ]),
-    unitPrice: findHeaderIndex(headers, [
-      'Unit Wholesale',
-      'Wholesale Price',
-      'Unit Price',
-      'Net Price',
-      'Price',
-      'Prezzo',
-      'Prezzo Unitario',
-      'Costo',
-    ]),
+    unitPrice: findHeaderIndex(
+      headers,
+      [
+        'Final Unit Cost',
+        'Unit Wholesale',
+        'Wholesale Price',
+        'Wholesale Cost',
+        'Unit Price',
+        'Net Price',
+        'Wholesale',
+        'Price',
+        'Prezzo',
+        'Prezzo Unitario',
+        'Costo',
+      ],
+      valueColIdx >= 0 ? [valueColIdx] : [],
+    ),
     retailer: findHeaderIndex(headers, ['Retailer', 'Customer', 'Buyer']),
-    category: findHeaderIndex(headers, ['Category', 'Specifica']),
-    subcategory: findHeaderIndex(headers, ['Subcategory']),
+    category: findHeaderIndex(headers, ['Category', 'Category1', 'Specifica']),
+    subcategory: findHeaderIndex(headers, ['Subcategory', 'Category2', 'Silhouette']),
     country: findHeaderIndex(headers, ['Country', 'Area']),
     styleTag: findHeaderIndex(headers, [
       'Style Tags',
@@ -550,9 +749,33 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       'Tags',
       'Tag',
     ]),
+    drop: findHeaderIndex(headers, [
+      'Drop',
+      'Vestibilità',
+      'Vestibilita',
+      'Fit',
+      'Linea',
+    ]),
+    size: findHeaderIndex(headers, [
+      'Size',
+      'Taglia',
+      'Size Name',
+      'Size Code',
+      'Tg',
+    ]),
+    bulk: findHeaderIndex(headers, ['BULK', 'Bulk Qty', 'Bulk Units']),
   };
 
-  const embeddedByRow = await extractEmbeddedRowImages(buffer, col.image);
+  // Detect horizontal size matrix columns (38/40 XS · 42/44 S · 46 M · 48 L · 50 XL + footwear 35-41)
+  const SIZE_HEADER_RE =
+    /^(3[5-9]|4[012468]|5[02468]|60|38[-/]40|42[-/]44|xxs|xs|s|m|m\/l|ml|l|xl|xxl|xxxl|2xl|3xl|tu|os|u)$/i;
+  const sizeCols: Array<{idx: number; label: string}> = [];
+  headers.forEach((h, idx) => {
+    const clean = cleanStr(h).replace(/^size\s*/i, '');
+    if (SIZE_HEADER_RE.test(clean)) {
+      sizeCols.push({idx, label: clean.toUpperCase()});
+    }
+  });
 
   const rows: OrderRow[] = [];
   const imageByStyleColor = new Map<string, string>();
@@ -560,22 +783,70 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
   let fileRows = 0;
   let fileUnits = 0;
   let fileValue = 0;
+  let skippedZeroRows = 0;
 
   for (let i = headerRowIdx + 1; i < rawRows.length; i++) {
     const r = rawRows[i] ?? [];
-    if (r.every((cell) => cell === null || cell === '')) continue;
+    if (
+      r.every(
+        (cell) => cell === null || cell === undefined || String(cell).trim() === '',
+      )
+    ) {
+      continue;
+    }
 
-    fileRows++;
-    const units = parseNumericValue(readCellRaw(sheet, i, col.units, r));
-    const rawValueCell = readCellRaw(sheet, i, col.value, r);
+    const firstCell = cleanStr(readCell(i, 0, r));
+    const rawStyleName = cleanStr(readCell(i, col.styleName, r)).replace(
+      /\s+/g,
+      ' ',
+    );
+    const rawStyleCell = cleanStr(readCell(i, col.styleNumber, r));
+    const rawColorName = cleanStr(readCell(i, col.colorName, r));
+    const rawColorCode = cleanStr(readCell(i, col.colorCode, r));
+
+    // Skip footer/summary rows (e.g. JOOR Excel Order "Total" row) and non-item blank rows
+    if (
+      SUMMARY_ROW_RE.test(firstCell) ||
+      SUMMARY_ROW_RE.test(rawStyleName) ||
+      SUMMARY_ROW_RE.test(rawStyleCell) ||
+      (!rawStyleName && !rawStyleCell && !rawColorName && !rawColorCode)
+    ) {
+      continue;
+    }
+
+    const singleSize = cleanStr(readCell(i, col.size, r)).toUpperCase();
+    let sizeUnits: Record<string, number> | undefined;
+    let sizeQtySum = 0;
+    if (sizeCols.length > 0) {
+      const map: Record<string, number> = {};
+      for (const sc of sizeCols) {
+        const qty = parseNumericValue(readCell(i, sc.idx, r));
+        if (qty > 0) {
+          map[sc.label] = (map[sc.label] ?? 0) + qty;
+          sizeQtySum += qty;
+        }
+      }
+      if (Object.keys(map).length > 0) sizeUnits = map;
+    }
+    const bulkQty =
+      col.bulk >= 0 ? Math.max(0, parseNumericValue(readCell(i, col.bulk, r))) : 0;
+
+    const rawUnits =
+      col.units >= 0 ? parseNumericValue(readCell(i, col.units, r)) : 0;
+    const units = rawUnits > 0 ? rawUnits : sizeQtySum + bulkQty;
+    if (!sizeUnits && singleSize && units > 0) {
+      sizeUnits = {[singleSize]: units};
+    }
+
+    const rawValueCell = readCell(i, col.value, r);
     const rawValue = col.value >= 0 ? parseNumericValue(rawValueCell) : 0;
     const rawOrigValue =
       col.origValue >= 0
-        ? parseNumericValue(readCellRaw(sheet, i, col.origValue, r))
+        ? parseNumericValue(readCell(i, col.origValue, r))
         : 0;
     const rawUnitPrice =
       col.unitPrice >= 0
-        ? parseNumericValue(readCellRaw(sheet, i, col.unitPrice, r))
+        ? parseNumericValue(readCell(i, col.unitPrice, r))
         : 0;
     const hasValueText = col.value >= 0 && cleanStr(rawValueCell) !== '';
     const fallbackValue =
@@ -587,31 +858,38 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
         : fallbackValue || rawValue;
     const origValue = rawOrigValue || value;
 
+    // Skip 0-unit catalog rows (common in JOOR Excel Order exports containing the full linesheet)
+    if (units <= 0 && value <= 0) {
+      skippedZeroRows++;
+      continue;
+    }
+
+    fileRows++;
     fileUnits += units;
     fileValue += value;
 
-    const rawStyleCell = cleanStr(col.styleNumber >= 0 ? r[col.styleNumber] : '');
-    const [rawStyleStr = '', splitOrderColor = ''] = rawStyleCell.split(/\|+|;\|+/);
+    const [rawStyleStr = '', splitOrderColor = ''] =
+      rawStyleCell.split(/\|+|;\|+/);
     const styleNumber = normalizeDigits(rawStyleStr);
     const rawStyleNumber = normalizeAlphaNum(rawStyleStr);
-    const styleName = cleanStr(col.styleName >= 0 ? r[col.styleName] : '');
-
-    const rawColorName = cleanStr(col.colorName >= 0 ? r[col.colorName] : '');
-    const rawColorCode = cleanStr(col.colorCode >= 0 ? r[col.colorCode] : '');
+    const styleName = rawStyleName;
 
     const colorFromCode =
-      normalizeDigits(splitOrderColor) || normalizeDigits(rawColorCode);
-    const colorFromName = normalizeDigits(rawColorName);
+      extractColorDigitsFromLabel(splitOrderColor) ||
+      extractColorDigitsFromLabel(rawColorCode);
+    const colorFromName = extractColorDigitsFromLabel(rawColorName);
     const colorDigits = colorFromCode || colorFromName;
     const altColorCode = colorFromName || colorFromCode;
-    const displayColorName = rawColorName || rawColorCode;
+    const displayColorName = pickDescriptiveColorLabel(
+      rawColorCode,
+      rawColorName,
+    ).replace(/\s+/g, ' ');
 
-    const cellImg = extractUrlFromCell(
-      sheet,
-      i,
-      col.image,
-      col.image >= 0 ? r[col.image] : '',
-    );
+    const sheetRowIdx = i + rowOffset;
+    const rawImageCell = readCell(i, col.image, r);
+    const cellImg = sheet
+      ? extractUrlFromCell(sheet, sheetRowIdx, col.image, rawImageCell)
+      : sanitizeImageUrl(rawImageCell);
     const truthImg = resolveTruthItemPhoto({
       identifier: rawStyleCell.includes('|') ? rawStyleCell : undefined,
       idJoor: rawStyleStr,
@@ -622,7 +900,7 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       key: `${styleNumber}|${colorDigits}`,
       styleName,
     });
-    const image = truthImg || cellImg || embeddedByRow.get(i) || '';
+    const image = truthImg || cellImg || embeddedByRow?.get(sheetRowIdx) || '';
 
     const key = `${styleNumber}|${colorDigits}`;
     const styleColorTextKey = `${styleNumber || normalizeToken(rawStyleStr)}|${normalizeToken(displayColorName)}`;
@@ -637,6 +915,8 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       }
     }
 
+    const dropVal = cleanStr(readCell(i, col.drop, r));
+
     rows.push({
       styleNumber,
       rawStyleNumber,
@@ -648,13 +928,21 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       units,
       value,
       origValue,
-      retailer: cleanStr(col.retailer >= 0 ? r[col.retailer] : '') || '—',
-      category: cleanStr(col.category >= 0 ? r[col.category] : '') || '—',
-      subcategory: cleanStr(col.subcategory >= 0 ? r[col.subcategory] : '') || '—',
-      country: cleanStr(col.country >= 0 ? r[col.country] : '') || '—',
+      retailer: cleanStr(readCell(i, col.retailer, r)) || sheetMeta.retailer || '—',
+      category: cleanStr(readCell(i, col.category, r)) || '—',
+      subcategory: cleanStr(readCell(i, col.subcategory, r)) || '—',
+      country: cleanStr(readCell(i, col.country, r)) || sheetMeta.country || '—',
       image,
-      styleTag: col.styleTag >= 0 ? cleanStr(r[col.styleTag]) : '',
+      styleTag: cleanStr(readCell(i, col.styleTag, r)),
+      drop: dropVal || undefined,
+      sizeUnits,
     });
+  }
+
+  if (rows.length === 0 && skippedZeroRows > 0) {
+    throw new Error(
+      'Nessun articolo ordinato trovato nel file (tutte le righe hanno 0 pezzi).',
+    );
   }
 
   // Backfill image across rows sharing the same Style Number + Color Name (or Style Number)
@@ -677,5 +965,588 @@ export async function parseOrderXlsx(buffer: ArrayBuffer): Promise<{
       fileUnits,
       fileValue,
     },
+  };
+}
+
+function isPlainTextSpreadsheetBuffer(buffer: ArrayBuffer): boolean {
+  const bytes = new Uint8Array(buffer.slice(0, 512));
+  if (bytes.length === 0) return false;
+  // ZIP (.xlsx) or OLE2 BIFF (.xls) signatures
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return false;
+  if (
+    bytes[0] === 0xd0 &&
+    bytes[1] === 0xcf &&
+    bytes[2] === 0x11 &&
+    bytes[3] === 0xe0
+  ) {
+    return false;
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 0) return false;
+  }
+  const head = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '').trimStart();
+  if (head.startsWith('<')) return false;
+  return head.includes(';') || head.includes('\t') || head.includes(',');
+}
+
+function pickBestOrderSheetName(wb: XLSX.WorkBook): string | undefined {
+  const agGridSheet = wb.SheetNames.find(
+    (s) => s.trim().toLowerCase() === 'ag-grid',
+  );
+  if (agGridSheet) return agGridSheet;
+
+  for (const name of wb.SheetNames) {
+    const sheet = wb.Sheets[name];
+    if (!sheet) continue;
+    const preview = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: null,
+      range: 0,
+    });
+    const topRows = preview.slice(0, 40);
+    if (topRows.some((row) => countOrderHeaderMatches(row ?? []) >= 2)) {
+      return name;
+    }
+  }
+  return wb.SheetNames[0];
+}
+
+export async function parseOrderXlsx(
+  buffer: ArrayBuffer,
+  options?: {fileName?: string; preserveBlobUrls?: boolean},
+): Promise<{
+  rows: OrderRow[];
+  stats: OrderStats;
+}> {
+  if (isPlainTextSpreadsheetBuffer(buffer)) {
+    const text = new TextDecoder('utf-8').decode(buffer);
+    return parseOrderCsv(text, options);
+  }
+
+  const wb = XLSX.read(buffer, {type: 'array'});
+  const sheetName = pickBestOrderSheetName(wb);
+  const sheet = sheetName ? wb.Sheets[sheetName] : undefined;
+  if (!sheetName || !sheet) {
+    throw new Error('Il file Excel ordine non contiene fogli validi.');
+  }
+  const rowOffset = sheet['!ref']
+    ? XLSX.utils.decode_range(sheet['!ref']).s.r
+    : 0;
+  const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: null,
+  });
+
+  const headerRowIdx = findOrderHeaderRowIndex(rawRows);
+  const headers = (rawRows[headerRowIdx] ?? []).map((h) => String(h ?? ''));
+  const imgColIdx = findHeaderIndex(headers, [
+    'Image',
+    'Style Image',
+    'Style Image URL_1',
+    'Photo',
+    'Foto',
+    'Image URL',
+    'Picture',
+  ]);
+  const embeddedByRow = await extractEmbeddedRowImages(
+    buffer,
+    imgColIdx,
+    sheetName,
+    options?.preserveBlobUrls ?? false,
+  );
+  return parseOrderMatrix(rawRows, sheet, embeddedByRow, rowOffset, {
+    fileName: options?.fileName,
+  });
+}
+
+export function parseOrderCsv(
+  csvText: string,
+  options?: {fileName?: string; preserveBlobUrls?: boolean},
+): {
+  rows: OrderRow[];
+  stats: OrderStats;
+} {
+  if (!options?.preserveBlobUrls) {
+    revokeEmbeddedBlobUrls();
+  }
+  const cleanedCsv = csvText.replace(/^\uFEFF/, '');
+  const delimiter = detectCsvDelimiter(cleanedCsv);
+  const parsed = Papa.parse<unknown[]>(cleanedCsv, {
+    delimiter,
+    header: false,
+    skipEmptyLines: false,
+  });
+  return parseOrderMatrix(parsed.data ?? [], undefined, undefined, 0, {
+    fileName: options?.fileName,
+  });
+}
+
+const PDF_COLOR_PARENS_RE =
+  /([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9_'’-]*(?: (?! )[A-Za-zÀ-ÿ0-9_'’-]+)*)\s*\((\d{3,4}(?:\s+\d{3,4})*)\)/g;
+const PDF_STYLE_NUM_RE = /\b(\d{5,7})\b/;
+const PDF_KNOWN_COLOR_START_RE =
+  /\b(?:var\s+(?:fondo|toni|galles)|var|pasta\s+tartarugata|nero|neropanna|fumo|blu|avio|celeste|grigio|stone|opale|beige|cammello|panna|bianco|crema|caramello|cappuccino|champagne|margarina|tortora|marrone|fango|marmotta|tabacco|gianduia|caff[eè]|cioccolato|cacao|cuoio|fondente|bronzo|tortuga|verde|muschio|oliva|bordeaux|prugna|susina|ruggine|rosa|cipria|arancio|rosso|senape|giallo|pesca|geometrico|oro|nickel|platino)\b/i;
+
+export function parseOrderPdfLines(lines: string[]): {
+  rows: OrderRow[];
+  stats: OrderStats;
+} {
+  revokeEmbeddedBlobUrls();
+  const rows: OrderRow[] = [];
+  let fileRows = 0;
+  let fileUnits = 0;
+  let fileValue = 0;
+
+  let currentRetailer = '—';
+  let currentCountry = '—';
+  let currentStyleNumber = '';
+  let currentStyleName = '';
+  let currentCategory = 'Apparel';
+
+  const extractMetricsFromLine = (
+    line: string,
+    afterIdx = 0,
+  ): {units: number; value: number} => {
+    const tail = line.slice(afterIdx);
+    let value = 0;
+    const prefixCurr = tail.match(/(?:€|\bEUR\b|\$|\bUSD\b)\s*([\d.,]+)/i);
+    const suffixCurr = tail.match(/([\d.,]+)\s*(?:€|\bEUR\b|\$|\bUSD\b)/i);
+    if (prefixCurr) {
+      value = parseNumericValue(prefixCurr[1]);
+    } else if (suffixCurr) {
+      value = parseNumericValue(suffixCurr[1]);
+    }
+
+    let units = 0;
+    const explicitUnits = tail.match(
+      /(?:Units|Qty|Total\s*Units|Pcs|Qta|Pezzi)\s*[:\-]?\s*(\d+)/i,
+    );
+    if (explicitUnits) {
+      units = parseNumericValue(explicitUnits[1]);
+    } else {
+      const cleanedTail = tail.replace(/\(\d{3,4}(?:\s+\d{3,4})*\)/g, ' ');
+      const nums = cleanedTail.match(/\b\d{1,5}(?:[.,]\d{2})?\b/g) ?? [];
+      const ints: number[] = [];
+      const decimals: number[] = [];
+      for (const n of nums) {
+        const val = parseNumericValue(n);
+        if (/[.,]\d{2}$/.test(n)) decimals.push(val);
+        else if (val > 0 && val < 50000) ints.push(val);
+      }
+      if (!value && decimals.length > 0) {
+        value = decimals[decimals.length - 1];
+      }
+      if (ints.length > 0) {
+        units = ints[0];
+      }
+      if (!value && ints.length >= 2) {
+        value = ints[ints.length - 1];
+      }
+    }
+    return {units, value};
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\t/g, '  ').trim();
+    if (!line) continue;
+
+    const retailerMatch = line.match(/^(?:Retailer|Buyer|Customer)\s*[:\-]\s*(.+)$/i);
+    if (retailerMatch) {
+      currentRetailer = retailerMatch[1].trim();
+      continue;
+    }
+    const countryMatch = line.match(/^(?:Country|Area)\s*[:\-]\s*(.+)$/i);
+    if (countryMatch) {
+      currentCountry = countryMatch[1].trim();
+      continue;
+    }
+
+    const styleLineMatch = line.match(
+      /(?:Style(?:\s*(?:#|Number|No\.?))?\s*[:\-]?\s*)?(\d{5,7})\b/i,
+    );
+    const colorMatches = [...line.matchAll(PDF_COLOR_PARENS_RE)];
+    const labeledColorMatch = line.match(
+      /^(?:Color(?:\s*Code)?|Colore)\s*[:\-]\s*(.+)$/i,
+    );
+
+    if (styleLineMatch && !colorMatches.length && !labeledColorMatch) {
+      const candidateNum = styleLineMatch[1];
+      const before = line.slice(0, styleLineMatch.index ?? 0).trim();
+      const after = line
+        .slice((styleLineMatch.index ?? 0) + styleLineMatch[0].length)
+        .replace(/^[\s\-–:|]+/, '')
+        .trim();
+      if (PDF_STYLE_NUM_RE.test(candidateNum)) {
+        currentStyleNumber = candidateNum;
+        currentStyleName = after || before || currentStyleName || `Style ${candidateNum}`;
+      }
+      continue;
+    }
+
+    if (colorMatches.length > 0) {
+      for (const m of colorMatches) {
+        let rawColorPrefix = m[1].trim();
+        let colorOffset = m.index ?? 0;
+        const localStyleMatch = line.match(PDF_STYLE_NUM_RE);
+        const stNum = localStyleMatch ? localStyleMatch[1] : currentStyleNumber;
+
+        // If style number and color sit on the same single-spaced line (e.g. "10142 Cappotto Verde Oliva(0302)"),
+        // split preceding garment model words into styleName and keep from the first color/variant keyword onward.
+        if (localStyleMatch && colorMatches.length === 1) {
+          const colorKwMatch = rawColorPrefix.match(PDF_KNOWN_COLOR_START_RE);
+          if (colorKwMatch && (colorKwMatch.index ?? 0) > 0) {
+            const extraStyleWords = rawColorPrefix.slice(0, colorKwMatch.index).trim();
+            rawColorPrefix = rawColorPrefix.slice(colorKwMatch.index).trim();
+            colorOffset += colorKwMatch.index ?? 0;
+            if (extraStyleWords) {
+              currentStyleName = extraStyleWords;
+            }
+          }
+        }
+
+        const fullColorText = `${rawColorPrefix}(${m[2].trim()})`;
+        if (localStyleMatch) {
+          currentStyleNumber = stNum;
+          const prefixName = line
+            .slice(0, localStyleMatch.index ?? 0)
+            .trim();
+          const betweenName = line
+            .slice((localStyleMatch.index ?? 0) + localStyleMatch[0].length, colorOffset)
+            .replace(/^[\s\-–:|]+/, '')
+            .trim();
+          if (betweenName) currentStyleName = betweenName;
+          else if (prefixName) currentStyleName = prefixName;
+        }
+
+        let {units, value} = extractMetricsFromLine(
+          line,
+          (m.index ?? 0) + m[0].length,
+        );
+        if (units === 0 && value === 0 && i + 1 < lines.length) {
+          const nextMetrics = extractMetricsFromLine(lines[i + 1], 0);
+          units = nextMetrics.units;
+          value = nextMetrics.value;
+        }
+
+        const styleNumber = normalizeDigits(stNum);
+        const colorDigits = normalizeDigits(m[2]);
+        const key = `${styleNumber}|${colorDigits}`;
+        const truthImg = resolveTruthItemPhoto({
+          styleNumber,
+          colorDigits,
+          altColorCode: colorDigits,
+          key,
+          styleName: currentStyleName,
+        });
+
+        fileRows++;
+        fileUnits += units;
+        fileValue += value;
+
+        rows.push({
+          styleNumber,
+          rawStyleNumber: normalizeAlphaNum(stNum),
+          colorCode: colorDigits,
+          altColorCode: colorDigits,
+          key,
+          styleName: currentStyleName || (stNum ? `Style ${stNum}` : 'Articolo PDF'),
+          colorName: fullColorText,
+          units,
+          value,
+          origValue: value,
+          retailer: currentRetailer,
+          category: currentCategory,
+          subcategory: '—',
+          country: currentCountry,
+          image: truthImg,
+          styleTag: '',
+        });
+      }
+      continue;
+    }
+
+    if (labeledColorMatch && currentStyleNumber) {
+      const colorRaw = labeledColorMatch[1].trim();
+      const colorText = colorRaw.replace(/\s+(?:Units|Qty|Total|€|\$).*$/i, '').trim();
+      let {units, value} = extractMetricsFromLine(line, 0);
+      if (units === 0 && value === 0 && i + 1 < lines.length) {
+        const nextMetrics = extractMetricsFromLine(lines[i + 1], 0);
+        units = nextMetrics.units;
+        value = nextMetrics.value;
+      }
+      const parensDigits = colorText.match(/\((\d{3,4}(?:\s+\d{3,4})*)\)/)?.[1] ?? '';
+      const colorDigits = normalizeDigits(parensDigits || colorText);
+      const styleNumber = normalizeDigits(currentStyleNumber);
+      const key = `${styleNumber}|${colorDigits}`;
+
+      fileRows++;
+      fileUnits += units;
+      fileValue += value;
+
+      rows.push({
+        styleNumber,
+        rawStyleNumber: normalizeAlphaNum(currentStyleNumber),
+        colorCode: colorDigits,
+        altColorCode: colorDigits,
+        key,
+        styleName: currentStyleName || `Style ${currentStyleNumber}`,
+        colorName: colorText,
+        units,
+        value,
+        origValue: value,
+        retailer: currentRetailer,
+        category: currentCategory,
+        subcategory: '—',
+        country: currentCountry,
+        image: resolveTruthItemPhoto({
+          styleNumber,
+          colorDigits,
+          altColorCode: colorDigits,
+          key,
+          styleName: currentStyleName,
+        }),
+        styleTag: '',
+      });
+    } else if (/^(?:Category|Categoria)\s*[:\-]\s*(.+)$/i.test(line)) {
+      const catMatch = line.match(/^(?:Category|Categoria)\s*[:\-]\s*(.+)$/i);
+      if (catMatch) currentCategory = catMatch[1].trim();
+    }
+  }
+
+  return {
+    rows,
+    stats: {
+      fileRows,
+      parsedRows: rows.length,
+      fileUnits,
+      fileValue,
+    },
+  };
+}
+
+export async function parseOrderPdf(buffer: ArrayBuffer): Promise<{
+  rows: OrderRow[];
+  stats: OrderStats;
+}> {
+  const pdfjs =
+    typeof window !== 'undefined'
+      ? await import('pdfjs-dist')
+      : await import('pdfjs-dist/legacy/build/pdf.mjs');
+
+  if (typeof window !== 'undefined' && !pdfjs.GlobalWorkerOptions.workerSrc) {
+    const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+    pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+  }
+
+  const loadingTask = pdfjs.getDocument({
+    data: new Uint8Array(buffer),
+    useWorkerFetch: false,
+  });
+  const pdf = await loadingTask.promise;
+  const allLines: string[] = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const byLineY: Array<{
+      y: number;
+      items: Array<{x: number; width: number; str: string}>;
+    }> = [];
+
+    for (const item of content.items) {
+      if (!('str' in item) || !item.str) continue;
+      const tr = item.transform as number[] | undefined;
+      const x = tr?.[4] ?? 0;
+      const y = tr?.[5] ?? 0;
+      const width = 'width' in item && typeof item.width === 'number' ? item.width : 0;
+      let bucket = byLineY.find((b) => Math.abs(b.y - y) <= 3);
+      if (!bucket) {
+        bucket = {y, items: []};
+        byLineY.push(bucket);
+      }
+      bucket.items.push({x, width, str: item.str});
+    }
+
+    byLineY.sort((a, b) => b.y - a.y);
+    for (const lineBucket of byLineY) {
+      lineBucket.items.sort((a, b) => a.x - b.x);
+      let joined = '';
+      let prevEnd = -1;
+      for (const it of lineBucket.items) {
+        if (prevEnd >= 0) {
+          const gap = it.x - prevEnd;
+          joined += gap > 8 ? '  ' : ' ';
+        }
+        joined += it.str;
+        prevEnd = it.x + it.width;
+      }
+      const text = joined.trim();
+      if (text) allLines.push(text);
+    }
+  }
+
+  const result = parseOrderPdfLines(allLines);
+  if (result.rows.length === 0) {
+    throw new Error('Nessuna riga stile/colore JOOR trovata nel PDF.');
+  }
+  return result;
+}
+
+export async function parseOrderFile(
+  file: File,
+  options?: {preserveBlobUrls?: boolean},
+): Promise<{
+  rows: OrderRow[];
+  stats: OrderStats;
+}> {
+  const lower = file.name.toLowerCase();
+  const parseOpts = {
+    fileName: file.name,
+    preserveBlobUrls: options?.preserveBlobUrls ?? false,
+  };
+  if (lower.endsWith('.csv') || lower.endsWith('.txt') || lower.endsWith('.tsv')) {
+    return parseOrderCsv(await file.text(), parseOpts);
+  }
+  if (lower.endsWith('.pdf')) {
+    return parseOrderPdf(await file.arrayBuffer());
+  }
+  return parseOrderXlsx(await file.arrayBuffer(), parseOpts);
+}
+
+export async function parseOrderXlsBatch(files: File[]): Promise<{
+  rows: OrderRow[];
+  stats: OrderStats;
+  fileCount: number;
+  retailers: string[];
+}> {
+  if (!files.length) {
+    throw new Error('Seleziona almeno un file ordine (.xls, .xlsx o .csv).');
+  }
+  if (files.length > 3) {
+    throw new Error('Puoi caricare al massimo 3 file ordine alla volta.');
+  }
+
+  revokeEmbeddedBlobUrls();
+
+  const mergedRows: OrderRow[] = [];
+  const mergedStats: OrderStats = {
+    fileRows: 0,
+    parsedRows: 0,
+    fileUnits: 0,
+    fileValue: 0,
+  };
+  const retailerSet = new Set<string>();
+
+  for (const file of files) {
+    let parsed: {rows: OrderRow[]; stats: OrderStats};
+    try {
+      parsed = await parseOrderFile(file, {preserveBlobUrls: true});
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Formato file non valido.';
+      throw new Error(`${file.name}: ${msg}`);
+    }
+    if (parsed.rows.length === 0) {
+      throw new Error(`${file.name}: nessuna riga ordine valida trovata.`);
+    }
+    for (const row of parsed.rows) {
+      mergedRows.push(row);
+      const r = row.retailer?.trim();
+      if (r && r !== '—') retailerSet.add(r);
+    }
+    mergedStats.fileRows += parsed.stats.fileRows;
+    mergedStats.parsedRows += parsed.stats.parsedRows;
+    mergedStats.fileUnits += parsed.stats.fileUnits;
+    mergedStats.fileValue += parsed.stats.fileValue;
+  }
+
+  return {
+    rows: mergedRows,
+    stats: mergedStats,
+    fileCount: files.length,
+    retailers: [...retailerSet].sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+function guessSellOutColumn(headers: string[], candidates: string[]): string {
+  const lowered = headers.map((h) => normalizeHeaderLabel(h));
+  for (const c of candidates) {
+    const idx = lowered.indexOf(c.toLowerCase());
+    if (idx >= 0) return headers[idx];
+  }
+  for (const c of candidates) {
+    const target = c.toLowerCase();
+    const idx = lowered.findIndex(
+      (h) => h.includes(target),
+    );
+    if (idx >= 0) return headers[idx];
+  }
+  return '';
+}
+
+export async function parseSellOutSpreadsheet(
+  file: File,
+): Promise<SellOutParsedDataset> {
+  const lower = file.name.toLowerCase();
+  let rawObjects: Array<Record<string, unknown>> = [];
+  let headers: string[] = [];
+
+  if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
+    const text = (await file.text()).replace(/^\uFEFF/, '');
+    const delimiter = detectCsvDelimiter(text);
+    const parsed = Papa.parse<Record<string, unknown>>(text, {
+      delimiter,
+      header: true,
+      skipEmptyLines: true,
+      transformHeader: (h) => h.replace(/^\uFEFF/, '').trim(),
+    });
+    headers = (parsed.meta.fields ?? []).filter(Boolean);
+    rawObjects = parsed.data;
+  } else {
+    const buffer = await file.arrayBuffer();
+    const wb = XLSX.read(buffer, {type: 'array'});
+    const sheetName = wb.SheetNames[0];
+    const sheet = sheetName ? wb.Sheets[sheetName] : undefined;
+    if (!sheetName || !sheet) {
+      throw new Error('Il file Excel Sell-Out non contiene fogli validi.');
+    }
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: '',
+    });
+    let headerIdx = 0;
+    for (let r = 0; r < Math.min(15, matrix.length); r++) {
+      const nonEmpty = (matrix[r] ?? []).filter((c) => cleanStr(c) !== '');
+      if (nonEmpty.length >= 3) {
+        headerIdx = r;
+        break;
+      }
+    }
+    headers = (matrix[headerIdx] ?? []).map((h, idx) => cleanStr(h) || `Col ${idx + 1}`);
+    for (let r = headerIdx + 1; r < matrix.length; r++) {
+      const arr = matrix[r] ?? [];
+      if (arr.every((c) => cleanStr(c) === '')) continue;
+      const obj: Record<string, unknown> = {};
+      headers.forEach((h, idx) => {
+        obj[h] = arr[idx] ?? '';
+      });
+      rawObjects.push(obj);
+    }
+  }
+
+  const mapping: SellOutColumnMap = {
+    category: guessSellOutColumn(headers, ['categoria', 'category', 'reparto', 'linea', 'specifica']),
+    modelFit: guessSellOutColumn(headers, ['modello', 'model', 'style name', 'style', 'vestibilità', 'vestibilita', 'fit', 'drop']),
+    color: guessSellOutColumn(headers, ['colore', 'color', 'color code', 'color name', 'variante']),
+    size: guessSellOutColumn(headers, ['taglia', 'size', 'tg']),
+    purchased: guessSellOutColumn(headers, ['acquistato', 'purchased', 'bought', 'ordinato', 'carico', 'qty bought', 'units']),
+    sold: guessSellOutColumn(headers, ['venduto', 'sold', 'sell out', 'sell-out', 'sales', 'qty sold']),
+    stock: guessSellOutColumn(headers, ['giacenza', 'stock', 'inventory', 'on hand', 'residuo', 'remaining']),
+  };
+
+  return {
+    fileName: file.name,
+    headers,
+    rows: rawObjects,
+    mapping,
   };
 }

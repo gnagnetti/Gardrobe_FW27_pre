@@ -37,12 +37,12 @@ const RUSSIA_CIS_COUNTRIES = [
 ];
 
 export function isRussiaCis(country: string): boolean {
-  const lower = country.trim().toLowerCase();
+  const lower = String(country ?? '').trim().toLowerCase();
   return RUSSIA_CIS_COUNTRIES.some((c) => lower === c || lower.includes(c));
 }
 
 export function isRussiaBosco(country: string): boolean {
-  const lower = country.trim().toLowerCase();
+  const lower = String(country ?? '').trim().toLowerCase();
   return lower === 'russia' || lower === 'italy' || lower === 'italia';
 }
 
@@ -61,8 +61,10 @@ export function filterOrders(
   });
 }
 
-const normText = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ');
-const normAlpha = (v: string) => v.trim().toUpperCase().replace(/^0+/, '');
+const normText = (v: unknown) =>
+  String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+const normAlpha = (v: unknown) =>
+  String(v ?? '').trim().toUpperCase().replace(/^0+/, '');
 
 export function compareLooksForDisplay(aLook: string, bLook: string): number {
   const isNoPhoto = (v: string) => v.trim().toLowerCase() === 'no photo';
@@ -123,12 +125,18 @@ function findMatchingRefIndices(
     if (m?.length) return m;
   }
 
-  // Tier 2: Alphanumeric Style|Color or Style|ColorName text
+  // Tier 2: Alphanumeric Style|ColorCode or Style|ColorName text
   const alphaStyle = order.rawStyleNumber || normAlpha(order.styleNumber);
-  const alphaColor = normAlpha(order.colorName);
-  if (alphaStyle && alphaColor) {
-    const m = refIndex.byAlphaKey.get(`${alphaStyle}|${alphaColor}`);
-    if (m?.length) return m;
+  if (alphaStyle) {
+    for (const candidateColor of [
+      normAlpha(order.colorName),
+      normAlpha(order.colorCode),
+      normAlpha(order.altColorCode ?? ''),
+    ]) {
+      if (!candidateColor) continue;
+      const m = refIndex.byAlphaKey.get(`${alphaStyle}|${candidateColor}`);
+      if (m?.length) return m;
+    }
   }
   const colorText = normText(order.colorName);
   if (order.styleNumber && colorText) {
@@ -614,14 +622,22 @@ export function rankStylesByTags(
 
   for (const r of refRows) {
     if (r.key && !refByKey.has(r.key)) refByKey.set(r.key, r);
-    if (r.styleNumber && !refByStyle.has(r.styleNumber)) {
-      refByStyle.set(r.styleNumber, r);
+    const styleId = r.styleNumber || r.rawStyleNumber;
+    if (styleId && !refByStyle.has(styleId)) {
+      refByStyle.set(styleId, r);
     }
   }
 
   const map = new Map<string, StyleTagItem>();
   for (const o of orders) {
-    const ref = refByKey.get(o.key) ?? refByStyle.get(o.styleNumber);
+    const altKey =
+      o.styleNumber && o.altColorCode
+        ? `${o.styleNumber}|${o.altColorCode}`
+        : '';
+    const ref =
+      refByKey.get(o.key) ??
+      (altKey ? refByKey.get(altKey) : undefined) ??
+      refByStyle.get(o.styleNumber || o.rawStyleNumber || '');
     const tags = [...splitTags(o.styleTag), ...splitTags(ref?.styleTag ?? '')];
     if (!tags.some((t) => selected.has(t))) continue;
 
@@ -663,30 +679,32 @@ export function aggregateStyles(
   const grByStyle = new Map<string, string>();
   const photoByStyle = new Map<string, string>();
   for (const ref of refRows) {
-    if (ref.styleNumber && !grByStyle.has(ref.styleNumber)) {
-      grByStyle.set(ref.styleNumber, ref.gr);
+    const styleId = ref.styleNumber || ref.rawStyleNumber;
+    if (styleId && !grByStyle.has(styleId)) {
+      grByStyle.set(styleId, ref.gr);
     }
-    if (ref.styleNumber && ref.photo && !photoByStyle.has(ref.styleNumber)) {
-      photoByStyle.set(ref.styleNumber, ref.photo);
+    if (styleId && ref.photo && !photoByStyle.has(styleId)) {
+      photoByStyle.set(styleId, ref.photo);
     }
   }
 
   const map = new Map<string, StyleStat>();
   for (const o of orders) {
-    const name = o.styleName || o.styleNumber || '—';
+    const styleId = o.styleNumber || o.rawStyleNumber || '';
+    const name = (o.styleName || styleId || '—').trim().replace(/\s+/g, ' ');
     const truthPhoto = resolveTruthItemPhoto({
-      styleNumber: o.styleNumber || o.rawStyleNumber,
+      styleNumber: styleId,
       colorDigits: o.colorCode,
       altColorCode: o.altColorCode,
       key: o.key,
       styleName: o.styleName,
     });
     const resolvedPhoto =
-      truthPhoto || photoByStyle.get(o.styleNumber) || o.image || '';
+      truthPhoto || photoByStyle.get(styleId) || o.image || '';
     const entry = map.get(name) ?? {
       styleName: name,
-      styleNumber: o.styleNumber,
-      gr: grByStyle.get(o.styleNumber) ?? '—',
+      styleNumber: styleId,
+      gr: grByStyle.get(styleId) ?? '—',
       image: '',
       units: 0,
       value: 0,
@@ -695,7 +713,7 @@ export function aggregateStyles(
     entry.units += o.units;
     entry.value += o.origValue;
     if (!entry.image && resolvedPhoto) entry.image = resolvedPhoto;
-    if (entry.gr === '—') entry.gr = grByStyle.get(o.styleNumber) ?? '—';
+    if (entry.gr === '—') entry.gr = grByStyle.get(styleId) ?? '—';
     map.set(name, entry);
   }
 
@@ -735,8 +753,9 @@ export function aggregateStyleColors(
   const photoByKey = new Map<string, string>();
   const photoByStyle = new Map<string, string>();
   for (const ref of refRows) {
-    if (ref.styleNumber && !grByStyle.has(ref.styleNumber)) {
-      grByStyle.set(ref.styleNumber, ref.gr);
+    const styleId = ref.styleNumber || ref.rawStyleNumber;
+    if (styleId && !grByStyle.has(styleId)) {
+      grByStyle.set(styleId, ref.gr);
     }
     if (ref.key && !grByKey.has(ref.key)) {
       grByKey.set(ref.key, ref.gr);
@@ -744,21 +763,30 @@ export function aggregateStyleColors(
     if (ref.key && ref.photo && !photoByKey.has(ref.key)) {
       photoByKey.set(ref.key, ref.photo);
     }
-    if (ref.styleNumber && ref.photo && !photoByStyle.has(ref.styleNumber)) {
-      photoByStyle.set(ref.styleNumber, ref.photo);
+    if (styleId && ref.photo && !photoByStyle.has(styleId)) {
+      photoByStyle.set(styleId, ref.photo);
     }
   }
 
   const map = new Map<string, StyleColorStat>();
   for (const o of orders) {
-    const styleName = o.styleName || o.styleNumber || '—';
-    const colorName = o.colorName || o.colorCode || '—';
+    const styleId = o.styleNumber || o.rawStyleNumber || '';
+    const styleName = (o.styleName || styleId || '—').trim().replace(/\s+/g, ' ');
+    const colorName = (o.colorName || o.colorCode || '—').trim().replace(/\s+/g, ' ');
     const composite = `${styleName}||${colorName}`;
-    const gr = grByKey.get(o.key) ?? grByStyle.get(o.styleNumber) ?? '—';
+    const altKey =
+      o.styleNumber && o.altColorCode
+        ? `${o.styleNumber}|${o.altColorCode}`
+        : '';
+    const gr =
+      grByKey.get(o.key) ??
+      (altKey ? grByKey.get(altKey) : undefined) ??
+      grByStyle.get(styleId) ??
+      '—';
 
     const entry = map.get(composite) ?? {
       styleName,
-      styleNumber: o.styleNumber,
+      styleNumber: styleId,
       colorName,
       label: `${styleName} · ${colorName}`,
       gr,
@@ -768,7 +796,7 @@ export function aggregateStyleColors(
       share: 0,
     };
     const truthPhoto = resolveTruthItemPhoto({
-      styleNumber: o.styleNumber || o.rawStyleNumber,
+      styleNumber: styleId,
       colorDigits: o.colorCode,
       altColorCode: o.altColorCode,
       key: o.key,
@@ -777,7 +805,8 @@ export function aggregateStyleColors(
     const resolvedPhoto =
       truthPhoto ||
       photoByKey.get(o.key) ||
-      photoByStyle.get(o.styleNumber) ||
+      (altKey ? photoByKey.get(altKey) : undefined) ||
+      photoByStyle.get(styleId) ||
       o.image ||
       '';
     entry.units += o.units;

@@ -15,6 +15,7 @@ export interface RefRow {
   lookPhoto: string;
   isAccessory: boolean;
   styleTag: string;
+  drop?: string;
 }
 
 export interface OrderRow {
@@ -34,6 +35,8 @@ export interface OrderRow {
   country: string;
   image: string;
   styleTag: string;
+  drop?: string;
+  sizeUnits?: Record<string, number>;
 }
 
 export interface OrderStats {
@@ -174,3 +177,190 @@ export interface ReportTableData {
   columns: string[];
   rows: ReportTableRow[];
 }
+
+export type PmColorClass = 'carryover' | 'fashion';
+export type PmRiskLevel = 'high' | 'medium' | 'low';
+
+export interface SellOutColumnMap {
+  category: string;
+  modelFit: string;
+  color: string;
+  size: string;
+  purchased: string;
+  sold: string;
+  stock: string;
+}
+
+export interface SellOutParsedDataset {
+  fileName: string;
+  headers: string[];
+  rows: Array<Record<string, unknown>>;
+  mapping: SellOutColumnMap;
+}
+
+export interface SellOutRow {
+  category: string;
+  modelFit: string;
+  color: string;
+  size: string;
+  purchased: number;
+  sold: number;
+  stock: number;
+}
+
+export type BenchmarkCategory =
+  | 'Maglieria'
+  | 'Capispalla'
+  | 'Abiti/Cerimonia'
+  | 'Pantaloni/Gonne'
+  | 'Calzature'
+  | 'Accessori/Taglia Unica';
+
+export type BenchmarkScale =
+  | 'Alfanumerica (XS-XL)'
+  | 'Numerica (38-50)'
+  | 'Taglia Unica (U)'
+  | 'Calzature (35-41)';
+
+export interface HistoricalCurveRow {
+  codiceNegozio: string;
+  nomePuntoVendita: string;
+  categoriaMerceologica: string;
+  scalaTaglie: string;
+  taglia: string;
+  sellInPz: number;
+  venduto0112Pz: number;
+  giacenzaAttualePz: number;
+  sellOutPct: number | null; // null when "ND"
+  mediaCategoriaSellOutPct: number;
+  curvaAttualePct: number;
+  nuovaCurvaConsigliataPct: number;
+  deltaPct: number;
+  azioneBuyer: string;
+  ordineSimulatoPz: number;
+}
+
+export interface HistoricalBenchmarkState {
+  rows: HistoricalCurveRow[];
+  fileName: string;
+  cutOffLabel: string;
+  isDefault: boolean;
+  isCleared: boolean;
+}
+
+export interface AuditOrderRow {
+  codiceNegozio: string;
+  nomePuntoVendita: string;
+  categoriaMerceologica: string;
+  scalaTaglie: string;
+  taglia: string;
+  quantitaOrdinataPz: number;
+  valoreAcquisto?: number;
+}
+
+export type AuditRowStatus = 'allineato' | 'sovra_ordinato' | 'sotto_ordinato';
+
+export interface AuditRowResult {
+  id: string;
+  codiceNegozio: string;
+  nomePuntoVendita: string;
+  benchmarkStoreCode: string;
+  categoriaMerceologica: string;
+  scalaTaglie: string;
+  taglia: string;
+  sellInStorico: number;
+  vendutoStorico: number;
+  giacenzaStorica: number;
+  sellOutPct: number | null;
+  mediaCategoriaSellOutPct: number | null;
+  curvaStoricaPct: number;
+  curvaConsigliataPct: number;
+  azioneBuyer: string;
+  quantitaOrdineCaricato: number;
+  valoreStimatoOrdine: number;
+  quotaOrdinePct: number;
+  pezziIdeali: number;
+  deltaPezzi: number;
+  scostamentoConsigliataPp: number;
+  scostamentoStoricaPp: number;
+  status: AuditRowStatus;
+  suggestedAction: string;
+  conflictType: 'none' | 'expand_on_cut' | 'short_on_boost';
+  conflictReason: string | null;
+  isAnomaly: boolean;
+  anomalyReason: string | null;
+  hasHistoricalRow: boolean;
+}
+
+export interface AuditGroupSummary {
+  groupKey: string;
+  codiceNegozio: string;
+  nomePuntoVendita: string;
+  categoriaMerceologica: string;
+  scalaTaglie: string;
+  orderUnits: number;
+  orderValue: number;
+  historicalSellInUnits: number;
+  alignmentScore: number; // 0-100
+  overBuyUnits: number;
+  underBuyUnits: number;
+  conflictCount: number;
+  anomalyCount: number;
+  status: AuditRowStatus;
+  rows: AuditRowResult[];
+}
+
+export interface AuditMatrixCell {
+  codiceNegozio: string;
+  nomePuntoVendita: string;
+  categoriaMerceologica: string;
+  orderUnits: number;
+  historicalSellInUnits: number;
+  alignmentScore: number;
+  deltaUnitsNet: number;
+  overBuyUnits: number;
+  underBuyUnits: number;
+  conflictCount: number;
+  status: 'green' | 'amber' | 'red';
+}
+
+export interface AuditAnomalyAlert {
+  id: string;
+  codiceNegozio: string;
+  nomePuntoVendita: string;
+  categoriaMerceologica: string;
+  scalaTaglie: string;
+  taglia: string;
+  sellInPz: number;
+  vendutoPz: number;
+  azioneBuyer: string;
+  severity: 'critical' | 'warning';
+  kind: 'transfer' | 'verifica_stock' | 'low_sample';
+  message: string;
+}
+
+export interface AuditAnalysisResult {
+  mode: 'benchmark' | 'standalone';
+  rows: AuditRowResult[];
+  groups: AuditGroupSummary[];
+  matrixCells: AuditMatrixCell[];
+  storeList: Array<{code: string; name: string}>;
+  categoryList: string[];
+  scaleList: string[];
+  anomalies: AuditAnomalyAlert[];
+  kpis: {
+    totalOrderedUnits: number;
+    totalOrderedValue: number;
+    totalHistoricalSellIn: number;
+    globalAlignmentScore: number;
+    overBuyingUnits: number;
+    overBuyingValue: number;
+    underBuyingUnits: number;
+    underBuyingValue: number;
+    conflictCount: number;
+    alignedRowsCount: number;
+    totalRowsCount: number;
+  };
+}
+
+

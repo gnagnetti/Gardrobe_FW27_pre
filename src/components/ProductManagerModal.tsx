@@ -1,0 +1,3909 @@
+import {Fragment, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  AlertTriangle,
+  Briefcase,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCheck,
+  Database,
+  FileDown,
+  FileSpreadsheet,
+  Globe,
+  Layers,
+  Palette,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Ruler,
+  Search,
+  ShieldAlert,
+  SlidersHorizontal,
+  Trash2,
+  TrendingUp,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ComposedChart,
+  Legend,
+  Line,
+  Pie,
+  PieChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from 'recharts';
+import {toast} from 'sonner';
+import {exportProductManagerPdf} from '../lib/exporters';
+import {
+  BENCHMARK_STORAGE_KEY,
+  buildAuditOrdersFromCollection,
+  DEFAULT_CUTOFF_LABEL,
+  DEFAULT_HISTORICAL_CSV_NAME,
+  DEFAULT_HISTORICAL_CSV_URL,
+  exportAuditReportCsv,
+  exportAuditReportXlsx,
+  getSizeRank,
+  parseAuditOrderFile,
+  parseHistoricalCurveCsvText,
+  parseHistoricalCurveFile,
+  runOrderAudit,
+} from '../lib/orderAudit';
+import {formatEuro, parseSellOutSpreadsheet} from '../lib/parsers';
+import {
+  getSavedPmLang,
+  PM_COPY,
+  PM_LANG_OPTIONS,
+  PM_LANG_STORAGE_KEY,
+  PM_RISK_LABELS,
+  type PmLang,
+} from '../lib/pmI18n';
+import {
+  analyzeColorMatrix,
+  analyzeDepthAndAssortment,
+  analyzeSizeCurve,
+  extractSellOutRows,
+  extractSpecificheOptions,
+  simulateLongTailReallocation,
+  type IdealCurveConfig,
+  type MacroBlockId,
+} from '../lib/productManager';
+import type {
+  AuditOrderRow,
+  CollectionAnalysis,
+  HistoricalBenchmarkState,
+  OrderRow,
+  PmColorClass,
+  RefRow,
+  SellOutColumnMap,
+  SellOutParsedDataset,
+} from '../types/garderobe';
+import {Button, RemoteImage, cn} from './ui/Primitives';
+
+type ActiveTab = 'sizes' | 'colors' | 'depth' | 'audit';
+type ColorViewMode = 'blocks' | 'codes';
+type AuditSubView = 'executive' | 'buyer';
+
+const NAVY = '#1B2A4A';
+const CAMEL = '#B68D4C';
+const CHARCOAL = '#2B2825';
+const SAGE = '#15803D';
+const AMBER = '#B45309';
+const CRIMSON = '#B91C1C';
+
+export function ProductManagerModal({
+  open,
+  onOpenChange,
+  orders,
+  refRows,
+  analysis,
+  marketLabel,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  orders: OrderRow[];
+  refRows: RefRow[];
+  analysis: CollectionAnalysis;
+  marketLabel: string;
+}) {
+  const [lang, setLang] = useState<PmLang>(() => getSavedPmLang());
+  const t = PM_COPY[lang];
+  const riskLabels = PM_RISK_LABELS[lang];
+  const numLocale = lang === 'en' ? 'en-US' : lang === 'ru' ? 'ru-RU' : 'it-IT';
+  const pcsUnit = lang === 'en' ? 'pcs' : lang === 'ru' ? 'шт' : 'pz';
+  const ofWord = lang === 'en' ? 'of' : lang === 'ru' ? 'из' : 'su';
+
+  function handleLangChange(nextLang: PmLang) {
+    setLang(nextLang);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(PM_LANG_STORAGE_KEY, nextLang);
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('sizes');
+  const [specFilter, setSpecFilter] = useState<string>('all');
+  const [idealConfig, setIdealConfig] = useState<IdealCurveConfig>({
+    preset: 'all',
+    centralBoost: 0,
+    tailTrim: 0,
+  });
+
+  // Section B interactive color view mode, overrides & expanded blocks
+  const [colorViewMode, setColorViewMode] = useState<ColorViewMode>('blocks');
+  const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
+  const [colorOverrides, setColorOverrides] = useState<
+    Record<string, PmColorClass>
+  >({});
+  const [colorSearch, setColorSearch] = useState('');
+  const [colorClassFilter, setColorClassFilter] = useState<'all' | PmColorClass>(
+    'all',
+  );
+  const [clusterChartMetric, setClusterChartMetric] = useState<'value' | 'units'>(
+    'value',
+  );
+  const [clusterChartColorMode, setClusterChartColorMode] = useState<
+    'cluster' | 'variant'
+  >('cluster');
+  const [selectedColorCluster, setSelectedColorCluster] = useState<
+    'all' | MacroBlockId
+  >('all');
+
+  // Section C filters & What-If simulator
+  const [skuSearch, setSkuSearch] = useState('');
+  const [skuRiskFilter, setSkuRiskFilter] = useState<
+    'all' | 'high' | 'medium' | 'iconic'
+  >('all');
+  const [cutPercent, setCutPercent] = useState(20);
+
+  // Section D optional Sell-Out dataset & column mapper
+  const sellOutInputRef = useRef<HTMLInputElement>(null);
+  const [pendingDataset, setPendingDataset] =
+    useState<SellOutParsedDataset | null>(null);
+  const [pendingMap, setPendingMap] = useState<SellOutColumnMap | null>(null);
+  const [activeSellOut, setActiveSellOut] =
+    useState<SellOutParsedDataset | null>(null);
+  const [mapperOpen, setMapperOpen] = useState(false);
+
+  // Tab D: Audit Ordine vs. Curva Storica (1/12)
+  const benchmarkInputRef = useRef<HTMLInputElement>(null);
+  const auditOrderInputRef = useRef<HTMLInputElement>(null);
+  const [benchmarkState, setBenchmarkState] =
+    useState<HistoricalBenchmarkState>({
+      rows: [],
+      fileName: DEFAULT_HISTORICAL_CSV_NAME,
+      cutOffLabel: DEFAULT_CUTOFF_LABEL,
+      isDefault: true,
+      isCleared: false,
+    });
+  const [benchmarkLoading, setBenchmarkLoading] = useState(false);
+  const [confirmClearBenchmark, setConfirmClearBenchmark] = useState(false);
+
+  const [customAuditOrders, setCustomAuditOrders] = useState<
+    AuditOrderRow[] | null
+  >(null);
+  const [customAuditOrderName, setCustomAuditOrderName] = useState<
+    string | null
+  >(null);
+  const [auditSubView, setAuditSubView] = useState<AuditSubView>('executive');
+  const [auditFallbackStore, setAuditFallbackStore] =
+    useState<string>('__AUTO__');
+  const [auditFilterStore, setAuditFilterStore] = useState<string>('all');
+  const [auditFilterCategory, setAuditFilterCategory] = useState<string>('all');
+  const [auditFilterScale, setAuditFilterScale] = useState<string>('all');
+  const [auditFilterStatus, setAuditFilterStatus] = useState<
+    'all' | 'sovra_ordinato' | 'sotto_ordinato' | 'allineato' | 'conflict'
+  >('all');
+
+  async function loadDefaultHistoricalBenchmark(persistSave = true) {
+    setBenchmarkLoading(true);
+    try {
+      const res = await fetch(DEFAULT_HISTORICAL_CSV_URL);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const text = await res.text();
+      const rows = parseHistoricalCurveCsvText(text);
+      const next: HistoricalBenchmarkState = {
+        rows,
+        fileName: DEFAULT_HISTORICAL_CSV_NAME,
+        cutOffLabel: DEFAULT_CUTOFF_LABEL,
+        isDefault: true,
+        isCleared: false,
+      };
+      setBenchmarkState(next);
+      setConfirmClearBenchmark(false);
+      if (persistSave && typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(
+            BENCHMARK_STORAGE_KEY,
+            JSON.stringify({status: 'default'}),
+          );
+        } catch {
+          // ignore storage quota issues
+        }
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error(PM_COPY[lang].secD.restoreDbError);
+    } finally {
+      setBenchmarkLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = window.localStorage.getItem(BENCHMARK_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          status?: 'cleared' | 'custom' | 'default';
+          fileName?: string;
+          cutOffLabel?: string;
+          rows?: HistoricalBenchmarkState['rows'];
+        };
+        if (parsed.status === 'cleared') {
+          setBenchmarkState({
+            rows: [],
+            fileName: '',
+            cutOffLabel: '',
+            isDefault: false,
+            isCleared: true,
+          });
+          return;
+        }
+        if (
+          parsed.status === 'custom' &&
+          Array.isArray(parsed.rows) &&
+          parsed.rows.length > 0
+        ) {
+          setBenchmarkState({
+            rows: parsed.rows,
+            fileName: parsed.fileName || 'Curva Storica Personalizzata',
+            cutOffLabel: parsed.cutOffLabel || 'Custom',
+            isDefault: false,
+            isCleared: false,
+          });
+          return;
+        }
+      }
+    } catch {
+      // ignore corrupted storage
+    }
+    void loadDefaultHistoricalBenchmark(false);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onOpenChange(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onOpenChange]);
+
+  const sellOutRows = useMemo(
+    () => extractSellOutRows(activeSellOut),
+    [activeSellOut],
+  );
+
+  const specOptions = useMemo(
+    () => extractSpecificheOptions(orders, refRows, lang),
+    [orders, refRows, lang],
+  );
+
+  const effectiveSpecFilter = useMemo(
+    () => (specOptions.some((s) => s.id === specFilter) ? specFilter : 'all'),
+    [specOptions, specFilter],
+  );
+
+  const activeSpecOption = useMemo(
+    () =>
+      specOptions.find((s) => s.id === effectiveSpecFilter) ?? {
+        id: 'all',
+        label: t.specAll,
+        preset: 'all' as const,
+        units: 0,
+      },
+    [specOptions, effectiveSpecFilter, t.specAll],
+  );
+
+  const sizeAnalysis = useMemo(
+    () =>
+      analyzeSizeCurve(
+        orders,
+        refRows,
+        effectiveSpecFilter,
+        idealConfig,
+        sellOutRows,
+        lang,
+      ),
+    [orders, refRows, effectiveSpecFilter, idealConfig, sellOutRows, lang],
+  );
+
+  const colorAnalysis = useMemo(
+    () => analyzeColorMatrix(orders, refRows, colorOverrides, sellOutRows, lang),
+    [orders, refRows, colorOverrides, sellOutRows, lang],
+  );
+
+  const depthAnalysis = useMemo(
+    () =>
+      analyzeDepthAndAssortment(orders, refRows, analysis, sellOutRows, lang),
+    [orders, refRows, analysis, sellOutRows, lang],
+  );
+
+  const whatIf = useMemo(
+    () => simulateLongTailReallocation(depthAnalysis, cutPercent),
+    [depthAnalysis, cutPercent],
+  );
+
+  const filteredColors = useMemo(() => {
+    const q = colorSearch.trim().toLowerCase();
+    return colorAnalysis.entries.filter((c) => {
+      if (colorClassFilter !== 'all' && c.classification !== colorClassFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        c.colorName.toLowerCase().includes(q) ||
+        c.colorCode.toLowerCase().includes(q) ||
+        c.macroBlockTitle.toLowerCase().includes(q) ||
+        c.normalizedPrimary.toLowerCase().includes(q)
+      );
+    });
+  }, [colorAnalysis.entries, colorSearch, colorClassFilter]);
+
+  const filteredBlocks = useMemo(() => {
+    const q = colorSearch.trim().toLowerCase();
+    return colorAnalysis.macroBlocks.filter((b) => {
+      if (colorClassFilter === 'carryover' && b.carryOverBudget <= 0 && b.defaultClass !== 'carryover') {
+        return false;
+      }
+      if (colorClassFilter === 'fashion' && b.fashionBudget <= 0 && b.defaultClass !== 'fashion') {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        b.title.toLowerCase().includes(q) ||
+        b.entries.some(
+          (e) =>
+            e.colorName.toLowerCase().includes(q) ||
+            e.normalizedPrimary.toLowerCase().includes(q) ||
+            e.colorCode.toLowerCase().includes(q),
+        )
+      );
+    });
+  }, [colorAnalysis.macroBlocks, colorSearch, colorClassFilter]);
+
+  function toggleBlockExpanded(blockId: MacroBlockId) {
+    setExpandedBlocks((prev) => ({...prev, [blockId]: !prev[blockId]}));
+  }
+
+  function setWholeBlockClassification(blockId: MacroBlockId, target: PmColorClass) {
+    const block = colorAnalysis.macroBlocks.find((b) => b.id === blockId);
+    if (!block) return;
+    setColorOverrides((prev) => {
+      const next = {...prev};
+      for (const entry of block.entries) {
+        next[entry.id] = target;
+      }
+      return next;
+    });
+  }
+
+  const filteredSkus = useMemo(() => {
+    const q = skuSearch.trim().toLowerCase();
+    return depthAnalysis.skus.filter((s) => {
+      if (skuRiskFilter === 'high' && s.risk !== 'high') return false;
+      if (skuRiskFilter === 'medium' && s.risk !== 'medium') return false;
+      if (skuRiskFilter === 'iconic' && !s.isIconic) return false;
+      if (!q) return true;
+      return (
+        s.styleName.toLowerCase().includes(q) ||
+        s.styleNumber.toLowerCase().includes(q) ||
+        s.colorName.toLowerCase().includes(q) ||
+        s.categoryLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [depthAnalysis.skus, skuSearch, skuRiskFilter]);
+
+  const scatterGroups = useMemo(() => {
+    const high: typeof depthAnalysis.skus = [];
+    const medium: typeof depthAnalysis.skus = [];
+    const low: typeof depthAnalysis.skus = [];
+    for (const s of depthAnalysis.skus) {
+      if (s.risk === 'high') high.push(s);
+      else if (s.risk === 'medium') medium.push(s);
+      else low.push(s);
+    }
+    return {high, medium, low};
+  }, [depthAnalysis.skus]);
+
+  const lowCoverageColors = useMemo(
+    () => colorAnalysis.entries.filter((c) => c.lowCoverageAlert),
+    [colorAnalysis.entries],
+  );
+
+  async function handleSellOutFileChange(file: File) {
+    try {
+      const parsed = await parseSellOutSpreadsheet(file);
+      if (parsed.headers.length === 0 || parsed.rows.length === 0) {
+        toast.error(t.sellOutEmptyError);
+        return;
+      }
+      setPendingDataset(parsed);
+      setPendingMap(parsed.mapping);
+      setMapperOpen(true);
+      toast.info(t.sellOutLoadedToast(file.name, parsed.rows.length));
+    } catch (err) {
+      console.error(err);
+      toast.error(t.sellOutReadError);
+    }
+  }
+
+  function applySellOutMapping() {
+    if (!pendingDataset || !pendingMap) return;
+    const mappedDataset: SellOutParsedDataset = {
+      ...pendingDataset,
+      mapping: pendingMap,
+    };
+    const extracted = extractSellOutRows(mappedDataset);
+    if (extracted.length === 0) {
+      toast.error(t.sellOutMapEmptyError);
+      return;
+    }
+    setActiveSellOut(mappedDataset);
+    setMapperOpen(false);
+    toast.success(t.sellOutAppliedToast(extracted.length));
+  }
+
+  // Tab D Audit computations & file handlers
+  const activeAuditOrderRows = useMemo(
+    () =>
+      customAuditOrders ??
+      buildAuditOrdersFromCollection(orders, refRows, benchmarkState.rows),
+    [customAuditOrders, orders, refRows, benchmarkState.rows],
+  );
+
+  const auditAnalysis = useMemo(
+    () =>
+      runOrderAudit(activeAuditOrderRows, benchmarkState.rows, {
+        fallbackStoreCode: auditFallbackStore,
+        lang,
+      }),
+    [activeAuditOrderRows, benchmarkState.rows, auditFallbackStore, lang],
+  );
+
+  const benchmarkStores = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of benchmarkState.rows) {
+      if (r.codiceNegozio.toUpperCase() === 'TRANSFER') continue;
+      if (!map.has(r.codiceNegozio)) map.set(r.codiceNegozio, r.nomePuntoVendita);
+    }
+    return Array.from(map.entries()).map(([code, name]) => ({code, name}));
+  }, [benchmarkState.rows]);
+
+  const effectiveAuditStore = useMemo(
+    () =>
+      auditFilterStore === 'all' ||
+      auditAnalysis.storeList.some((s) => s.code === auditFilterStore)
+        ? auditFilterStore
+        : 'all',
+    [auditAnalysis.storeList, auditFilterStore],
+  );
+
+  const effectiveAuditCat = useMemo(
+    () =>
+      auditFilterCategory === 'all' ||
+      auditAnalysis.categoryList.includes(auditFilterCategory)
+        ? auditFilterCategory
+        : 'all',
+    [auditAnalysis.categoryList, auditFilterCategory],
+  );
+
+  const effectiveAuditScale = useMemo(
+    () =>
+      auditFilterScale === 'all' ||
+      auditAnalysis.scaleList.includes(auditFilterScale)
+        ? auditFilterScale
+        : 'all',
+    [auditAnalysis.scaleList, auditFilterScale],
+  );
+
+  const filteredAuditRows = useMemo(() => {
+    return auditAnalysis.rows.filter((r) => {
+      if (effectiveAuditStore !== 'all' && r.codiceNegozio !== effectiveAuditStore)
+        return false;
+      if (
+        effectiveAuditCat !== 'all' &&
+        r.categoriaMerceologica !== effectiveAuditCat
+      )
+        return false;
+      if (effectiveAuditScale !== 'all' && r.scalaTaglie !== effectiveAuditScale)
+        return false;
+      if (auditFilterStatus === 'conflict' && r.conflictType === 'none')
+        return false;
+      if (
+        auditFilterStatus !== 'all' &&
+        auditFilterStatus !== 'conflict' &&
+        r.status !== auditFilterStatus
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    auditAnalysis.rows,
+    effectiveAuditStore,
+    effectiveAuditCat,
+    effectiveAuditScale,
+    auditFilterStatus,
+  ]);
+
+  const auditChartSlice = useMemo(() => {
+    const candidateGroups = auditAnalysis.groups.filter((g) => {
+      if (effectiveAuditStore !== 'all' && g.codiceNegozio !== effectiveAuditStore)
+        return false;
+      if (
+        effectiveAuditCat !== 'all' &&
+        g.categoriaMerceologica !== effectiveAuditCat
+      )
+        return false;
+      if (effectiveAuditScale !== 'all' && g.scalaTaglie !== effectiveAuditScale)
+        return false;
+      return true;
+    });
+
+    if (candidateGroups.length === 0) {
+      return {
+        label: t.secD.noGroupSelected,
+        data: [],
+        orderUnits: 0,
+        alignmentScore: 0,
+      };
+    }
+
+    // Pick the primary matching group (largest ordered units within selected filter, or exact single group)
+    const primaryScale =
+      effectiveAuditScale !== 'all'
+        ? effectiveAuditScale
+        : candidateGroups.reduce((a, b) =>
+            b.orderUnits > a.orderUnits ? b : a,
+          ).scalaTaglie;
+
+    const sameScaleGroups = candidateGroups.filter(
+      (g) => g.scalaTaglie === primaryScale,
+    );
+
+    if (sameScaleGroups.length === 1) {
+      const g = sameScaleGroups[0];
+      return {
+        label: `${g.nomePuntoVendita} · ${g.categoriaMerceologica} · ${g.scalaTaglie}`,
+        data: g.rows.map((r) => ({
+          taglia: r.taglia,
+          curvaStoricaPct: r.curvaStoricaPct,
+          curvaConsigliataPct: r.curvaConsigliataPct,
+          quotaOrdinePct: r.quotaOrdinePct,
+          qty: r.quantitaOrdineCaricato,
+        })),
+        orderUnits: g.orderUnits,
+        alignmentScore: g.alignmentScore,
+      };
+    }
+
+    // Weighted aggregation across multiple groups sharing the same Scala_Taglie
+    const totalQty = sameScaleGroups.reduce((s, g) => s + g.orderUnits, 0);
+    const bySize = new Map<
+      string,
+      {qty: number; histSum: number; consSum: number; wSum: number}
+    >();
+    for (const g of sameScaleGroups) {
+      const w = Math.max(1, g.orderUnits);
+      for (const r of g.rows) {
+        const prev = bySize.get(r.taglia) ?? {
+          qty: 0,
+          histSum: 0,
+          consSum: 0,
+          wSum: 0,
+        };
+        prev.qty += r.quantitaOrdineCaricato;
+        prev.histSum += r.curvaStoricaPct * w;
+        prev.consSum += r.curvaConsigliataPct * w;
+        prev.wSum += w;
+        bySize.set(r.taglia, prev);
+      }
+    }
+
+    const orderedKeys = Array.from(bySize.keys()).sort(
+      (a, b) => getSizeRank(primaryScale, a) - getSizeRank(primaryScale, b),
+    );
+
+    let absDiff = 0;
+    const data = orderedKeys.map((sz) => {
+      const b = bySize.get(sz)!;
+      const quotaOrdinePct =
+        totalQty > 0 ? Number(((b.qty / totalQty) * 100).toFixed(1)) : 0;
+      const curvaStoricaPct =
+        b.wSum > 0 ? Number((b.histSum / b.wSum).toFixed(1)) : 0;
+      const curvaConsigliataPct =
+        b.wSum > 0 ? Number((b.consSum / b.wSum).toFixed(1)) : 0;
+      absDiff += Math.abs(quotaOrdinePct - curvaConsigliataPct);
+      return {
+        taglia: sz,
+        curvaStoricaPct,
+        curvaConsigliataPct,
+        quotaOrdinePct,
+        qty: Math.round(b.qty),
+      };
+    });
+
+    const catLabel =
+      effectiveAuditCat !== 'all'
+        ? effectiveAuditCat
+        : t.secD.allCategoriesLabel;
+    const storeLabel =
+      effectiveAuditStore !== 'all'
+        ? (auditAnalysis.storeList.find((s) => s.code === effectiveAuditStore)
+            ?.name ?? effectiveAuditStore)
+        : t.secD.allStoresLabel;
+
+    return {
+      label: `${storeLabel} · ${catLabel} · ${primaryScale} (${t.secD.aggregatedSuffix})`,
+      data,
+      orderUnits: totalQty,
+      alignmentScore: Number(
+        Math.max(0, 100 - absDiff / 2).toFixed(1),
+      ),
+    };
+  }, [
+    auditAnalysis.groups,
+    auditAnalysis.storeList,
+    effectiveAuditStore,
+    effectiveAuditCat,
+    effectiveAuditScale,
+    t.secD.noGroupSelected,
+    t.secD.allCategoriesLabel,
+    t.secD.allStoresLabel,
+    t.secD.aggregatedSuffix,
+  ]);
+
+  async function handleBenchmarkUpload(file: File) {
+    try {
+      const rows = await parseHistoricalCurveFile(file);
+      const next: HistoricalBenchmarkState = {
+        rows,
+        fileName: file.name,
+        cutOffLabel: new Date().toLocaleDateString(numLocale),
+        isDefault: false,
+        isCleared: false,
+      };
+      setBenchmarkState(next);
+      setConfirmClearBenchmark(false);
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(
+            BENCHMARK_STORAGE_KEY,
+            JSON.stringify({
+              status: 'custom',
+              fileName: next.fileName,
+              cutOffLabel: next.cutOffLabel,
+              rows,
+            }),
+          );
+        } catch {
+          // ignore localStorage overflow on very large files
+        }
+      }
+      toast.success(t.secD.uploadCurveToast(file.name, rows.length));
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : t.secD.uploadCurveError;
+      toast.error(msg);
+    }
+  }
+
+  function handleClearBenchmarkConfirmed() {
+    setBenchmarkState({
+      rows: [],
+      fileName: '',
+      cutOffLabel: '',
+      isDefault: false,
+      isCleared: true,
+    });
+    setConfirmClearBenchmark(false);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(
+          BENCHMARK_STORAGE_KEY,
+          JSON.stringify({status: 'cleared'}),
+        );
+      } catch {
+        // ignore
+      }
+    }
+    toast.info(t.secD.clearedToast);
+  }
+
+  async function handleAuditOrderUpload(file: File) {
+    try {
+      const rows = await parseAuditOrderFile(file);
+      setCustomAuditOrders(rows);
+      setCustomAuditOrderName(file.name);
+      setAuditFilterStore('all');
+      setAuditFilterCategory('all');
+      setAuditFilterScale('all');
+      toast.success(t.secD.uploadOrderToast(file.name, rows.length));
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : t.secD.uploadOrderError;
+      toast.error(msg);
+    }
+  }
+
+  const clusteredColorChartData = useMemo(() => {
+    const entries = colorAnalysis.clusteredEntries.filter((e) => {
+      if (
+        selectedColorCluster !== 'all' &&
+        e.macroBlockId !== selectedColorCluster
+      ) {
+        return false;
+      }
+      return clusterChartMetric === 'value' ? e.value > 0 : e.units > 0;
+    });
+    return entries.map((e) => ({
+      ...e,
+      shortLabel:
+        e.colorName.length > 20 ? `${e.colorName.slice(0, 18)}…` : e.colorName,
+      barFill:
+        clusterChartColorMode === 'cluster'
+          ? e.clusterSwatchHex
+          : e.swatchHex,
+      metricVal: clusterChartMetric === 'value' ? Math.round(e.value) : e.units,
+    }));
+  }, [
+    colorAnalysis.clusteredEntries,
+    selectedColorCluster,
+    clusterChartMetric,
+    clusterChartColorMode,
+  ]);
+
+  if (!open) return null;
+
+  const donutData = [
+    {
+      name: t.secB.standardLabel,
+      value: Math.round(colorAnalysis.carryOverBudget),
+      pct: colorAnalysis.carryOverPct,
+      fill: NAVY,
+    },
+    {
+      name: t.secB.fashionLabel,
+      value: Math.round(colorAnalysis.fashionBudget),
+      pct: colorAnalysis.fashionPct,
+      fill: CAMEL,
+    },
+  ];
+
+  const trafficColorTone =
+    colorAnalysis.trafficLight.status === 'green'
+      ? {
+          dotBg: 'bg-emerald-700',
+          text: 'text-emerald-800',
+          boxBg: 'bg-emerald-50/60 border-emerald-300',
+        }
+      : colorAnalysis.trafficLight.status === 'yellow'
+        ? {
+            dotBg: 'bg-amber-600',
+            text: 'text-amber-800',
+            boxBg: 'bg-amber-50/70 border-amber-300',
+          }
+        : {
+            dotBg: 'bg-red-700',
+            text: 'text-red-800',
+            boxBg: 'bg-red-50/70 border-red-300',
+          };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.modalAria}
+      className="fixed inset-0 z-50 overflow-y-auto bg-background text-foreground print-container"
+    >
+      <input
+        ref={sellOutInputRef}
+        type="file"
+        accept=".csv,.xlsx,.xls"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleSellOutFileChange(file);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={benchmarkInputRef}
+        type="file"
+        accept=".csv,.xlsx,.xls"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleBenchmarkUpload(file);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={auditOrderInputRef}
+        type="file"
+        accept=".csv,.xlsx,.xls"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleAuditOrderUpload(file);
+          e.target.value = '';
+        }}
+      />
+
+      <div className="mx-auto max-w-7xl px-6 py-8">
+        {/* Header Bar */}
+        <header className="flex flex-col gap-5 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="eyebrow">
+              {t.eyebrowPrefix} · {marketLabel} · {t.eyebrowSuffix}
+            </p>
+            <div className="mt-2 flex items-center gap-3">
+              <Briefcase className="h-6 w-6 shrink-0 text-[#1B2A4A]" />
+              <h1 className="font-display text-3xl tracking-tight text-[#1B2A4A] sm:text-4xl">
+                {t.title}
+              </h1>
+            </div>
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+              {t.subtitle}
+            </p>
+          </div>
+
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <label className="inline-flex h-8 items-center gap-1.5 border border-[#1B2A4A]/25 bg-card px-2.5 text-xs text-[#1B2A4A]">
+              <Globe className="h-3.5 w-3.5 shrink-0 text-[#9E7C38]" />
+              <span className="sr-only">{t.languageLabel}</span>
+              <select
+                aria-label={t.languageLabel}
+                value={lang}
+                onChange={(e) => handleLangChange(e.target.value as PmLang)}
+                className="cursor-pointer bg-transparent pr-1 text-xs font-medium text-[#1B2A4A] focus:outline-none"
+              >
+                {PM_LANG_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="whitespace-nowrap shrink-0 border-[#1B2A4A]/30 text-[#1B2A4A] hover:bg-[#1B2A4A]/5"
+              onClick={() => sellOutInputRef.current?.click()}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {t.importSellOutBtn}
+            </Button>
+
+            {activeSellOut && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="whitespace-nowrap shrink-0"
+                  onClick={() => {
+                    setPendingDataset(activeSellOut);
+                    setPendingMap(activeSellOut.mapping);
+                    setMapperOpen((v) => !v);
+                  }}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  {t.mapColsBtn}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="whitespace-nowrap shrink-0 text-destructive hover:bg-destructive/5"
+                  onClick={() => {
+                    setActiveSellOut(null);
+                    setMapperOpen(false);
+                    toast.info(t.sellOutRemovedToast);
+                  }}
+                >
+                  {t.removeSellOutBtn}
+                </Button>
+              </>
+            )}
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="whitespace-nowrap shrink-0"
+              onClick={() => {
+                toast.info(t.pdfGeneratingToast);
+                const pdfLang: 'it' | 'en' =
+                  lang === 'ru' || lang === 'en' ? 'en' : 'it';
+                const pdfSizeAnalysis =
+                  lang === 'ru'
+                    ? analyzeSizeCurve(
+                        orders,
+                        refRows,
+                        effectiveSpecFilter,
+                        idealConfig,
+                        sellOutRows,
+                        'en',
+                      )
+                    : sizeAnalysis;
+                const pdfColorAnalysis =
+                  lang === 'ru'
+                    ? analyzeColorMatrix(
+                        orders,
+                        refRows,
+                        colorOverrides,
+                        sellOutRows,
+                        'en',
+                      )
+                    : colorAnalysis;
+                const pdfDepthAnalysis =
+                  lang === 'ru'
+                    ? analyzeDepthAndAssortment(
+                        orders,
+                        refRows,
+                        analysis,
+                        sellOutRows,
+                        'en',
+                      )
+                    : depthAnalysis;
+                const pdfWhatIf =
+                  lang === 'ru'
+                    ? simulateLongTailReallocation(pdfDepthAnalysis, cutPercent)
+                    : whatIf;
+                exportProductManagerPdf({
+                  marketLabel,
+                  sizeAnalysis: pdfSizeAnalysis,
+                  colorAnalysis: pdfColorAnalysis,
+                  depthAnalysis: pdfDepthAnalysis,
+                  whatIf: pdfWhatIf,
+                  sellOutFileName: activeSellOut?.fileName ?? null,
+                  lang: pdfLang,
+                }).catch((err) => {
+                  console.error(err);
+                  toast.error(t.pdfErrorToast);
+                });
+              }}
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              {t.exportPdfBtn}
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="whitespace-nowrap shrink-0"
+              onClick={() => window.print()}
+            >
+              <Printer className="h-3.5 w-3.5" />
+              {t.printBtn}
+            </Button>
+
+            <Button
+              size="sm"
+              className="whitespace-nowrap shrink-0 bg-[#1B2A4A] text-[#FBF9F5] hover:bg-[#13203B]"
+              onClick={() => onOpenChange(false)}
+            >
+              <X className="h-3.5 w-3.5" />
+              {t.backBtn}
+            </Button>
+          </div>
+        </header>
+
+        {/* Section D Active Notice */}
+        {activeSellOut && !mapperOpen && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border border-emerald-300 bg-emerald-50/50 px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-2 text-emerald-900">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>
+                <strong>{t.sellOutActiveTitle}</strong>{' '}
+                {t.sellOutActiveDesc(
+                  activeSellOut.fileName,
+                  sellOutRows.length,
+                )}
+              </span>
+            </div>
+            <span className="text-muted-foreground tabular-nums">
+              {t.lowCoverageCount(lowCoverageColors.length)}
+            </span>
+          </div>
+        )}
+
+        {/* Section D Column Mapper Panel */}
+        {mapperOpen && pendingDataset && pendingMap && (
+          <section className="no-print mt-5 border border-border bg-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <p className="eyebrow">{t.mapperEyebrow}</p>
+                <h2 className="mt-1 font-display text-xl text-[#1B2A4A]">
+                  {pendingDataset.fileName} ({pendingDataset.rows.length}{' '}
+                  {t.rowsSuffix})
+                </h2>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setMapperOpen(false)}
+                >
+                  {t.cancel}
+                </Button>
+                <Button
+                  size="sm"
+                  className="bg-[#1B2A4A] text-[#FBF9F5] hover:bg-[#13203B]"
+                  onClick={applySellOutMapping}
+                >
+                  {t.applySellOut}
+                </Button>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
+              {(
+                [
+                  ['category', t.mapperFields.category],
+                  ['modelFit', t.mapperFields.modelFit],
+                  ['color', t.mapperFields.color],
+                  ['size', t.mapperFields.size],
+                  ['purchased', t.mapperFields.purchased],
+                  ['sold', t.mapperFields.sold],
+                  ['stock', t.mapperFields.stock],
+                ] as const
+              ).map(([field, label]) => (
+                <label key={field} className="block text-xs">
+                  <span className="eyebrow block mb-1">{label}</span>
+                  <select
+                    value={pendingMap[field]}
+                    onChange={(e) =>
+                      setPendingMap((prev) =>
+                        prev ? {...prev, [field]: e.target.value} : prev,
+                      )
+                    }
+                    className="h-8 w-full border border-input bg-background px-2 text-xs"
+                  >
+                    <option value="">{t.unmappedOption}</option>
+                    {pendingDataset.headers.map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Top 4 Executive KPI Cards */}
+        <section className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="border border-border bg-card p-5">
+            <p className="eyebrow">{t.kpiBudgetTitle}</p>
+            <p className="mt-2 font-display text-3xl text-[#1B2A4A] tabular-nums">
+              {formatEuro(colorAnalysis.totalBudget)}
+            </p>
+            <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+              {t.kpiUnitsSkusModels(
+                colorAnalysis.totalUnits.toLocaleString(numLocale),
+                depthAnalysis.totalSkus,
+                depthAnalysis.totalStyles,
+              )}
+            </p>
+          </div>
+
+          <div className="border border-border bg-card p-5">
+            <p className="eyebrow">{t.kpiCoreSizeTitle}</p>
+            <p className="mt-2 font-display text-3xl text-[#9E7C38] tabular-nums">
+              {sizeAnalysis.coreSizeActualPct.toFixed(1)}%
+              <span className="ml-2 text-base font-sans text-muted-foreground">
+                vs {sizeAnalysis.coreSizeBenchmarkPct.toFixed(1)}%
+              </span>
+            </p>
+            <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+              {t.kpiBandLabel(
+                sizeAnalysis.centralBandActualPct.toFixed(1),
+                sizeAnalysis.hasSellOutBenchmark,
+              )}
+            </p>
+          </div>
+
+          <div className="border border-border bg-card p-5">
+            <p className="eyebrow">{t.kpiColorTitle}</p>
+            <p className="mt-2 font-display text-3xl text-[#1B2A4A] tabular-nums">
+              {colorAnalysis.carryOverPct.toFixed(0)}% /{' '}
+              {colorAnalysis.fashionPct.toFixed(0)}%
+            </p>
+            <p className={cn('mt-1.5 text-xs font-medium', trafficColorTone.text)}>
+              {colorAnalysis.trafficLight.label}
+            </p>
+          </div>
+
+          <div className="border border-border bg-card p-5">
+            <p className="eyebrow">{t.kpiBrokenTitle}</p>
+            <p className="mt-2 font-display text-3xl text-[#B91C1C] tabular-nums">
+              {depthAnalysis.highRiskCount}
+              <span className="ml-2 text-base font-sans text-muted-foreground">
+                {ofWord} {depthAnalysis.totalSkus} SKU
+              </span>
+            </p>
+            <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+              {t.kpiBrokenSub(
+                depthAnalysis.avgDepthGlobal.toFixed(1),
+                depthAnalysis.highRiskValueSharePct.toFixed(1),
+              )}
+            </p>
+          </div>
+        </section>
+
+        {/* Tab Navigation */}
+        <nav
+          aria-label={t.modalAria}
+          className="no-print mt-7 flex flex-wrap gap-2 border-b border-border pb-3"
+        >
+          {(
+            [
+              {
+                id: 'sizes',
+                label: t.tabs.sizes,
+                Icon: Ruler,
+              },
+              {
+                id: 'colors',
+                label: t.tabs.colors,
+                Icon: Palette,
+              },
+              {
+                id: 'depth',
+                label: t.tabs.depth,
+                Icon: Layers,
+              },
+              {
+                id: 'audit',
+                label: t.tabs.audit,
+                Icon: ClipboardCheck,
+              },
+            ] as const
+          ).map(({id, label, Icon}) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={cn(
+                  'inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer border px-4 py-2 text-xs font-medium tracking-wider uppercase transition-colors',
+                  active
+                    ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                    : 'border-border bg-card text-foreground hover:border-[#B68D4C]',
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* ===================== SEZIONE A: CURVA TAGLIE ===================== */}
+        {activeTab === 'sizes' && (
+          <section className="mt-6 space-y-6">
+            {/* Curva Ideale Lusso Extra-Fine + Specifiche Filter & Calibration Sliders */}
+            <div className="border border-border bg-card p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+                <div>
+                  <p className="eyebrow">{t.secA.idealTitle}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {t.secA.idealDesc}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-4">
+                  <span className="text-xs text-muted-foreground">
+                    {sizeAnalysis.hasExplicitSizeData
+                      ? t.secA.sourceExplicit
+                      : t.secA.sourceEstimated}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpecFilter('all');
+                      setIdealConfig({
+                        preset: 'all',
+                        centralBoost: 0,
+                        tailTrim: 0,
+                      });
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {t.secA.reset}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-6 lg:grid-cols-12 lg:items-start">
+                <div className="lg:col-span-8">
+                  <div className="flex flex-wrap gap-1.5">
+                    {specOptions.map((spec) => {
+                      const active = effectiveSpecFilter === spec.id;
+                      return (
+                        <button
+                          key={spec.id}
+                          type="button"
+                          title={`${spec.label} · ${spec.units.toLocaleString(numLocale)} ${pcsUnit}`}
+                          onClick={() => {
+                            setSpecFilter(spec.id);
+                            setIdealConfig((prev) => ({
+                              ...prev,
+                              preset: spec.preset,
+                            }));
+                          }}
+                          className={cn(
+                            'cursor-pointer whitespace-nowrap border px-3 py-1.5 text-xs transition-colors',
+                            active
+                              ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                              : 'border-border bg-background hover:border-[#B68D4C]',
+                          )}
+                        >
+                          {spec.label}
+                          {spec.id !== 'all' && spec.units > 0 && (
+                            <span
+                              className={cn(
+                                'ml-1.5 tabular-nums',
+                                active
+                                  ? 'text-[#FBF9F5]/75'
+                                  : 'text-muted-foreground',
+                              )}
+                            >
+                              ({spec.units})
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    {t.secA.scaleNote}
+                  </p>
+                </div>
+
+                <div className="space-y-3 border-t border-border/70 pt-4 lg:col-span-4 lg:border-t-0 lg:border-l lg:pl-5 lg:pt-0">
+                  <div>
+                    <div className="flex justify-between text-xs">
+                      <span>{t.secA.centralSlider}</span>
+                      <span className="font-medium tabular-nums">
+                        {idealConfig.centralBoost >= 0 ? '+' : ''}
+                        {idealConfig.centralBoost} pt
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-8}
+                      max={12}
+                      step={1}
+                      value={idealConfig.centralBoost}
+                      onChange={(e) =>
+                        setIdealConfig((prev) => ({
+                          ...prev,
+                          centralBoost: Number(e.target.value),
+                        }))
+                      }
+                      className="mt-1 w-full accent-[#1B2A4A]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-xs">
+                      <span>{t.secA.wingsSlider}</span>
+                      <span className="font-medium tabular-nums">
+                        {idealConfig.tailTrim >= 0 ? '-' : '+'}
+                        {Math.abs(idealConfig.tailTrim)} pt
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-4}
+                      max={6}
+                      step={1}
+                      value={idealConfig.tailTrim}
+                      onChange={(e) =>
+                        setIdealConfig((prev) => ({
+                          ...prev,
+                          tailTrim: Number(e.target.value),
+                        }))
+                      }
+                      className="mt-1 w-full accent-[#B68D4C]"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Chart + Automatic Alerts */}
+            <div className="grid gap-6 lg:grid-cols-12">
+              <div className="border border-border bg-card p-5 lg:col-span-8">
+                <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-2xl text-[#1B2A4A]">
+                      {t.secA.chartTitle}
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      {t.secA.specPrefix}{' '}
+                      <span className="font-medium text-foreground">
+                        {activeSpecOption.label}
+                      </span>{' '}
+                      · {t.secA.scaleCompact}
+                    </p>
+                  </div>
+                  <p className="text-xs font-medium text-muted-foreground tabular-nums">
+                    {sizeAnalysis.totalUnits.toLocaleString(numLocale)}{' '}
+                    {pcsUnit} · {formatEuro(sizeAnalysis.totalValue)}
+                  </p>
+                </div>
+
+                <div className="h-[340px] w-full">
+                  <ResponsiveContainer width="100%" height={340}>
+                    <ComposedChart
+                      data={sizeAnalysis.points}
+                      margin={{top: 10, right: 16, left: -12, bottom: 5}}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E5DDD0" />
+                      <XAxis
+                        dataKey="sizeLabel"
+                        interval={0}
+                        tick={{fontSize: 11, fill: CHARCOAL}}
+                      />
+                      <YAxis
+                        tickFormatter={(v) => `${v}%`}
+                        tick={{fontSize: 11, fill: CHARCOAL}}
+                      />
+                      <Tooltip
+                        formatter={(value: unknown, name: unknown) => [
+                          `${Number(value ?? 0).toFixed(1)}%`,
+                          String(name ?? ''),
+                        ]}
+                        labelFormatter={(label) =>
+                          t.secA.tooltipSize(String(label ?? ''))
+                        }
+                        contentStyle={{
+                          backgroundColor: '#FDFCF9',
+                          border: '1px solid #D9CFC0',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Legend wrapperStyle={{fontSize: '12px'}} />
+                      <Bar
+                        dataKey="actualPct"
+                        name={t.secA.seriesActual}
+                        fill={NAVY}
+                        barSize={30}
+                        radius={[2, 2, 0, 0]}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="idealPct"
+                        name={t.secA.seriesIdeal}
+                        stroke={CAMEL}
+                        strokeWidth={2.5}
+                        dot={{r: 4, fill: CAMEL}}
+                      />
+                      {sizeAnalysis.hasSellOutBenchmark && (
+                        <Line
+                          type="monotone"
+                          dataKey="sellOutPct"
+                          name={t.secA.seriesSellOut}
+                          stroke={SAGE}
+                          strokeWidth={2.5}
+                          strokeDasharray="5 3"
+                          dot={{r: 4, fill: SAGE}}
+                        />
+                      )}
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <div className="space-y-4 lg:col-span-4">
+                <div className="border border-border bg-card p-5">
+                  <p className="eyebrow">{t.secA.alertsTitle}</p>
+                  <div className="mt-3 space-y-3">
+                    {sizeAnalysis.alerts.map((al, i) => {
+                      const cls =
+                        al.severity === 'critical'
+                          ? 'border-red-300 bg-red-50/70 text-red-900'
+                          : al.severity === 'warning'
+                            ? 'border-amber-300 bg-amber-50/70 text-amber-900'
+                            : 'border-emerald-300 bg-emerald-50/60 text-emerald-900';
+                      const label =
+                        al.severity === 'critical'
+                          ? t.secA.sevCritical
+                          : al.severity === 'warning'
+                            ? t.secA.sevWarning
+                            : t.secA.sevOk;
+                      return (
+                        <div key={i} className={cn('border p-3 text-xs', cls)}>
+                          <div className="flex items-start gap-2">
+                            {al.severity === 'ok' ? (
+                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                            ) : (
+                              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                            )}
+                            <div>
+                              <p className="font-semibold tracking-wide">
+                                {label} · {al.title}
+                              </p>
+                              <p className="mt-1 opacity-90">{al.detail}</p>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Numeric Per-Size Breakdown */}
+            <div className="border border-border bg-card p-5 overflow-x-auto">
+              <p className="eyebrow">{t.secA.tableEyebrow}</p>
+              <table className="mt-3 w-full text-xs">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th className="py-2 pr-4 font-medium">{t.secA.colSize}</th>
+                    <th className="py-2 px-3 text-right font-medium">
+                      {t.secA.colUnits}
+                    </th>
+                    <th className="py-2 px-3 text-right font-medium">
+                      {t.secA.colActualPct}
+                    </th>
+                    <th className="py-2 px-3 text-right font-medium">
+                      {t.secA.colIdealPct}
+                    </th>
+                    {sizeAnalysis.hasSellOutBenchmark && (
+                      <th className="py-2 px-3 text-right font-medium">
+                        {t.secA.colSellOutPct}
+                      </th>
+                    )}
+                    <th className="py-2 pl-3 text-right font-medium">
+                      {t.secA.colDelta}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sizeAnalysis.points.map((pt) => {
+                    const isCore = pt.size === '46';
+                    const lowDelta = pt.deltaPct <= -2;
+                    return (
+                      <tr
+                        key={pt.size}
+                        className={cn(
+                          'border-b border-border/60 last:border-0',
+                          isCore && 'bg-[#FAF5EB]',
+                        )}
+                      >
+                        <td className="py-2 pr-4 font-semibold text-[#1B2A4A] tabular-nums">
+                          {t.secA.sizeRowPrefix} {pt.sizeLabel}
+                          {isCore ? ` · ${t.secA.sizeCoreBadge}` : ''}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          {pt.actualUnits.toLocaleString(numLocale)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-medium tabular-nums">
+                          {pt.actualPct.toFixed(1)}%
+                        </td>
+                        <td className="py-2 px-3 text-right text-muted-foreground tabular-nums">
+                          {pt.idealPct.toFixed(1)}%
+                        </td>
+                        {sizeAnalysis.hasSellOutBenchmark && (
+                          <td className="py-2 px-3 text-right font-medium text-emerald-800 tabular-nums">
+                            {pt.sellOutPct !== null
+                              ? `${pt.sellOutPct.toFixed(1)}%`
+                              : '—'}
+                          </td>
+                        )}
+                        <td
+                          className={cn(
+                            'py-2 pl-3 text-right font-medium tabular-nums',
+                            lowDelta
+                              ? 'text-[#B91C1C]'
+                              : pt.deltaPct >= 2
+                                ? 'text-amber-800'
+                                : 'text-emerald-800',
+                          )}
+                        >
+                          {pt.deltaPct > 0 ? '+' : ''}
+                          {pt.deltaPct.toFixed(1)} pt
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* ===================== SEZIONE B: MATRICE COLORE ===================== */}
+        {activeTab === 'colors' && (
+          <section className="mt-6 space-y-6">
+            {/* Traffic Light Banner */}
+            <div
+              className={cn(
+                'flex flex-col gap-4 border p-5 sm:flex-row sm:items-center sm:justify-between',
+                trafficColorTone.boxBg,
+              )}
+            >
+              <div className="flex items-start gap-3">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'mt-1 h-3.5 w-3.5 shrink-0 rounded-full',
+                    trafficColorTone.dotBg,
+                  )}
+                />
+                <div>
+                  <p className={cn('text-sm font-semibold', trafficColorTone.text)}>
+                    {t.secB.trafficBannerPrefix} {colorAnalysis.trafficLight.label}
+                  </p>
+                  <p className="mt-1 text-xs text-foreground/80">
+                    {colorAnalysis.trafficLight.summary} {t.secB.trafficTargetHint}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 gap-6 text-right tabular-nums">
+                <div>
+                  <p className="eyebrow">{t.secB.standardLabel}</p>
+                  <p className="font-display text-2xl text-[#1B2A4A]">
+                    {colorAnalysis.carryOverPct.toFixed(1)}%
+                  </p>
+                </div>
+                <div>
+                  <p className="eyebrow">{t.secB.fashionLabel}</p>
+                  <p className="font-display text-2xl text-[#9E7C38]">
+                    {colorAnalysis.fashionPct.toFixed(1)}%
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* View Mode Selector + Dedicated Blocco 9 & Unclassified Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-border bg-card px-5 py-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="eyebrow mr-1">{t.secB.viewLabel}</span>
+                <button
+                  type="button"
+                  onClick={() => setColorViewMode('blocks')}
+                  className={cn(
+                    'cursor-pointer whitespace-nowrap border px-3.5 py-1.5 text-xs font-medium transition-colors',
+                    colorViewMode === 'blocks'
+                      ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                      : 'border-border bg-background hover:border-[#B68D4C]',
+                  )}
+                >
+                  {t.secB.viewBlocks}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setColorViewMode('codes')}
+                  className={cn(
+                    'cursor-pointer whitespace-nowrap border px-3.5 py-1.5 text-xs font-medium transition-colors',
+                    colorViewMode === 'codes'
+                      ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                      : 'border-border bg-background hover:border-[#B68D4C]',
+                  )}
+                >
+                  {t.secB.viewCodes}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+                <div className="flex items-center gap-2 border border-border bg-background px-3 py-1.5">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0"
+                    style={{backgroundColor: CAMEL}}
+                  />
+                  <span className="font-medium text-[#1B2A4A]">
+                    {t.secB.blocco9Label}
+                  </span>
+                  <span className="font-semibold text-foreground">
+                    {colorAnalysis.metalSummary.units.toLocaleString(numLocale)}{' '}
+                    {pcsUnit} · {formatEuro(colorAnalysis.metalSummary.value)} (
+                    {colorAnalysis.metalSummary.colorCount} {t.secB.codesSuffix})
+                  </span>
+                </div>
+
+                {colorAnalysis.unclassifiedSummary.colorCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setColorViewMode('blocks');
+                      setExpandedBlocks((prev) => ({
+                        ...prev,
+                        unclassified: true,
+                      }));
+                    }}
+                    className="cursor-pointer border border-amber-400 bg-amber-100 px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-200"
+                  >
+                    {t.secB.toClassifyBtn(
+                      colorAnalysis.unclassifiedSummary.colorCount,
+                      formatEuro(colorAnalysis.unclassifiedSummary.value),
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Donut + Stacked Bar */}
+            <div className="grid gap-6 lg:grid-cols-12">
+              <div className="border border-border bg-card p-5 lg:col-span-5">
+                <h2 className="font-display text-2xl text-[#1B2A4A]">
+                  {t.secB.donutTitle}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {t.secB.donutSub(
+                    formatEuro(colorAnalysis.textileBudget),
+                    colorAnalysis.textileUnits.toLocaleString(numLocale),
+                  )}
+                </p>
+
+                {colorAnalysis.textileBudget <= 0 ? (
+                  <p className="py-20 text-center text-xs text-muted-foreground">
+                    {t.secB.donutEmpty}
+                  </p>
+                ) : (
+                  <div className="mt-2 h-[260px] w-full">
+                    <ResponsiveContainer width="100%" height={260}>
+                      <PieChart>
+                        <Pie
+                          data={donutData}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={62}
+                          outerRadius={95}
+                          paddingAngle={2}
+                        >
+                          {donutData.map((entry) => (
+                            <Cell key={entry.name} fill={entry.fill} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          formatter={(val: unknown) => formatEuro(Number(val ?? 0))}
+                          contentStyle={{
+                            backgroundColor: '#FDFCF9',
+                            border: '1px solid #D9CFC0',
+                            fontSize: '12px',
+                          }}
+                        />
+                        <Legend wrapperStyle={{fontSize: '12px'}} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+
+                <div className="mt-2 grid grid-cols-2 gap-3 border-t border-border pt-3 text-xs tabular-nums">
+                  <div>
+                    <p className="text-muted-foreground">
+                      {t.secB.standardBlocksSub}
+                    </p>
+                    <p className="font-semibold text-[#1B2A4A]">
+                      {formatEuro(colorAnalysis.carryOverBudget)} ·{' '}
+                      {colorAnalysis.carryOverUnits.toLocaleString(numLocale)}{' '}
+                      {pcsUnit}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">
+                      {t.secB.fashionBlocksSub}
+                    </p>
+                    <p className="font-semibold text-[#9E7C38]">
+                      {formatEuro(colorAnalysis.fashionBudget)} ·{' '}
+                      {colorAnalysis.fashionUnits.toLocaleString(numLocale)}{' '}
+                      {pcsUnit}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border border-border bg-card p-5 lg:col-span-7">
+                <h2 className="font-display text-2xl text-[#1B2A4A]">
+                  {colorViewMode === 'blocks'
+                    ? t.secB.stackedTitleBlocks
+                    : t.secB.stackedTitleCodes}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {colorViewMode === 'blocks'
+                    ? t.secB.stackedSubBlocks
+                    : t.secB.stackedSubCodes}
+                </p>
+
+                {(colorViewMode === 'blocks'
+                  ? colorAnalysis.stackedByBlock
+                  : colorAnalysis.stackedByGroup
+                ).length === 0 ? (
+                  <p className="py-24 text-center text-xs text-muted-foreground">
+                    {t.secB.stackedEmpty}
+                  </p>
+                ) : (
+                  <div className="mt-2 h-[300px] w-full">
+                    <ResponsiveContainer width="100%" height={300}>
+                      <BarChart
+                        key={colorViewMode}
+                        data={
+                          colorViewMode === 'blocks'
+                            ? colorAnalysis.stackedByBlock
+                            : colorAnalysis.stackedByGroup
+                        }
+                        margin={{top: 12, right: 16, left: 4, bottom: 10}}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#E5DDD0" />
+                        <XAxis
+                          dataKey="group"
+                          interval={0}
+                          tick={{fontSize: 10.5, fill: CHARCOAL}}
+                        />
+                        <YAxis
+                          tickFormatter={(v) => `€${Math.round(v / 1000)}k`}
+                          tick={{fontSize: 11, fill: CHARCOAL}}
+                        />
+                        <Tooltip
+                          formatter={(val: unknown, name: unknown) => [
+                            formatEuro(Number(val ?? 0)),
+                            String(name ?? ''),
+                          ]}
+                          contentStyle={{
+                            backgroundColor: '#FDFCF9',
+                            border: '1px solid #D9CFC0',
+                            fontSize: '12px',
+                          }}
+                        />
+                        {colorViewMode === 'codes' && (
+                          <Legend wrapperStyle={{fontSize: '12px'}} />
+                        )}
+                        <Bar
+                          dataKey="carryOverBudget"
+                          name={`${t.secB.standardLabel} (€)`}
+                          stackId="budget"
+                          fill={NAVY}
+                        >
+                          {colorViewMode === 'blocks' &&
+                            colorAnalysis.stackedByBlock.map((entry) => (
+                              <Cell
+                                key={`co-${entry.blockId}`}
+                                fill={entry.swatchHex}
+                                stroke="#A89F91"
+                                strokeWidth={0.6}
+                              />
+                            ))}
+                        </Bar>
+                        <Bar
+                          dataKey="fashionBudget"
+                          name={`${t.secB.fashionLabel} (€)`}
+                          stackId="budget"
+                          fill={CAMEL}
+                        >
+                          {colorViewMode === 'blocks' &&
+                            colorAnalysis.stackedByBlock.map((entry) => (
+                              <Cell
+                                key={`fa-${entry.blockId}`}
+                                fill={entry.swatchHex}
+                                stroke="#A89F91"
+                                strokeWidth={0.6}
+                                fillOpacity={
+                                  entry.carryOverBudget > 0 ? 0.72 : 1
+                                }
+                              />
+                            ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Dedicated Clustered Color Bar Chart */}
+            <div className="border border-border bg-card p-5">
+              <div className="flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <h2 className="font-display text-2xl text-[#1B2A4A]">
+                    {t.secB.clusterChartTitle}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {t.secB.clusterChartDesc}
+                  </p>
+                </div>
+
+                <div className="no-print flex flex-wrap items-center gap-2">
+                  <div className="inline-flex border border-border bg-background">
+                    <button
+                      type="button"
+                      onClick={() => setClusterChartMetric('value')}
+                      className={cn(
+                        'cursor-pointer px-3 py-1.5 text-xs font-medium whitespace-nowrap',
+                        clusterChartMetric === 'value'
+                          ? 'bg-[#1B2A4A] text-[#FBF9F5]'
+                          : 'text-foreground hover:bg-secondary/40',
+                      )}
+                    >
+                      {t.secB.metricBudget}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setClusterChartMetric('units')}
+                      className={cn(
+                        'cursor-pointer px-3 py-1.5 text-xs font-medium whitespace-nowrap',
+                        clusterChartMetric === 'units'
+                          ? 'bg-[#1B2A4A] text-[#FBF9F5]'
+                          : 'text-foreground hover:bg-secondary/40',
+                      )}
+                    >
+                      {t.secB.metricUnits}
+                    </button>
+                  </div>
+
+                  <div className="inline-flex border border-border bg-background">
+                    <button
+                      type="button"
+                      onClick={() => setClusterChartColorMode('cluster')}
+                      className={cn(
+                        'cursor-pointer px-3 py-1.5 text-xs font-medium whitespace-nowrap',
+                        clusterChartColorMode === 'cluster'
+                          ? 'bg-[#1B2A4A] text-[#FBF9F5]'
+                          : 'text-foreground hover:bg-secondary/40',
+                      )}
+                    >
+                      {t.secB.colorModeCluster}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setClusterChartColorMode('variant')}
+                      className={cn(
+                        'cursor-pointer px-3 py-1.5 text-xs font-medium whitespace-nowrap',
+                        clusterChartColorMode === 'variant'
+                          ? 'bg-[#1B2A4A] text-[#FBF9F5]'
+                          : 'text-foreground hover:bg-secondary/40',
+                      )}
+                    >
+                      {t.secB.colorModeVariant}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Chromatic Cluster Legend & Filter Chips */}
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedColorCluster('all')}
+                  className={cn(
+                    'cursor-pointer whitespace-nowrap border px-2.5 py-1 text-xs transition-colors',
+                    selectedColorCluster === 'all'
+                      ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                      : 'border-border bg-background hover:border-[#B68D4C]',
+                  )}
+                >
+                  {t.secB.allClustersBtn(colorAnalysis.clusteredEntries.length)}
+                </button>
+                {colorAnalysis.macroBlocks
+                  .filter((b) => b.colorCount > 0)
+                  .map((b) => {
+                    const active = selectedColorCluster === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedColorCluster(active ? 'all' : b.id)
+                        }
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap border px-2.5 py-1 text-xs transition-colors',
+                          active
+                            ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                            : 'border-border bg-background hover:border-[#B68D4C]',
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="h-3 w-3 shrink-0 border border-black/20"
+                          style={{backgroundColor: b.swatchHex}}
+                        />
+                        <span>{b.shortTitle}</span>
+                        <span
+                          className={cn(
+                            'tabular-nums',
+                            active ? 'text-[#FBF9F5]/75' : 'text-muted-foreground',
+                          )}
+                        >
+                          ({b.colorCount})
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+
+              {clusteredColorChartData.length === 0 ? (
+                <p className="py-10 text-center text-xs text-muted-foreground">
+                  {t.secB.clusterEmpty}
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto pb-2">
+                  <div
+                    style={{
+                      minWidth: Math.max(680, clusteredColorChartData.length * 40),
+                      height: 350,
+                    }}
+                  >
+                    <ResponsiveContainer width="100%" height={350}>
+                      <BarChart
+                        data={clusteredColorChartData}
+                        margin={{top: 10, right: 16, left: 6, bottom: 72}}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#E5DDD0" />
+                        <XAxis
+                          dataKey="shortLabel"
+                          interval={0}
+                          angle={-38}
+                          textAnchor="end"
+                          height={84}
+                          tick={{fontSize: 10.5, fill: CHARCOAL}}
+                        />
+                        <YAxis
+                          tickFormatter={(v) =>
+                            clusterChartMetric === 'value'
+                              ? `€${v >= 1000 ? `${Math.round(v / 1000)}k` : v}`
+                              : String(v)
+                          }
+                          tick={{fontSize: 11, fill: CHARCOAL}}
+                        />
+                        <Tooltip
+                          content={({active, payload}) => {
+                            if (!active || !payload || payload.length === 0) {
+                              return null;
+                            }
+                            const item = payload[0]
+                              .payload as (typeof clusteredColorChartData)[number];
+                            const clsLabel =
+                              item.classification === 'carryover'
+                                ? t.secB.standardLabel
+                                : item.classification === 'fashion'
+                                  ? t.secB.fashionLabel
+                                  : item.classification === 'metal'
+                                    ? t.secB.metalShortExcluded
+                                    : t.secB.toClassifyBadge;
+                            return (
+                              <div className="border border-[#D9CFC0] bg-[#FDFCF9] p-3 text-xs shadow-sm">
+                                <div className="flex items-center gap-2 font-semibold text-[#1B2A4A]">
+                                  <span
+                                    className="h-3 w-3 shrink-0 border border-black/20"
+                                    style={{backgroundColor: item.barFill}}
+                                  />
+                                  <span>{item.colorName}</span>
+                                </div>
+                                <p className="mt-1 text-muted-foreground">
+                                  {item.macroBlockTitle} · {clsLabel}
+                                </p>
+                                <div className="mt-2 space-y-0.5 tabular-nums">
+                                  <p>
+                                    {t.secB.tooltipBudget}{' '}
+                                    <span className="font-semibold text-foreground">
+                                      {formatEuro(item.value)}
+                                    </span>{' '}
+                                    ({item.budgetSharePct.toFixed(1)}%)
+                                  </p>
+                                  <p>
+                                    {t.secB.tooltipUnits}{' '}
+                                    <span className="font-semibold text-foreground">
+                                      {item.units.toLocaleString(numLocale)}{' '}
+                                      {pcsUnit}
+                                    </span>{' '}
+                                    · {item.skuCount} SKU
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          }}
+                        />
+                        <Bar
+                          dataKey="metricVal"
+                          name={
+                            clusterChartMetric === 'value'
+                              ? t.secB.metricBudget
+                              : t.secB.metricUnits
+                          }
+                          radius={[2, 2, 0, 0]}
+                          maxBarSize={42}
+                        >
+                          {clusteredColorChartData.map((entry) => (
+                            <Cell
+                              key={`cl-${entry.id}`}
+                              fill={entry.barFill}
+                              stroke="#A89F91"
+                              strokeWidth={0.75}
+                            />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Interactive Macro-Blocks Accordion OR Single Color Code Table */}
+            <div className="border border-border bg-card p-5">
+              <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="font-display text-2xl text-[#1B2A4A]">
+                    {colorViewMode === 'blocks'
+                      ? t.secB.matrixTitleBlocks(filteredBlocks.length)
+                      : t.secB.matrixTitleCodes(filteredColors.length)}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {colorViewMode === 'blocks'
+                      ? t.secB.matrixDescBlocks
+                      : t.secB.matrixDescCodes}
+                  </p>
+                </div>
+
+                <div className="no-print flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={colorSearch}
+                      onChange={(e) => setColorSearch(e.target.value)}
+                      placeholder={t.secB.searchColorPlaceholder}
+                      className="h-8 border border-input bg-background pl-8 pr-3 text-xs"
+                    />
+                  </div>
+                  {(
+                    [
+                      ['all', t.secB.filterAll],
+                      ['carryover', t.secB.standardLabel],
+                      ['fashion', t.secB.fashionLabel],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setColorClassFilter(id)}
+                      className={cn(
+                        'cursor-pointer whitespace-nowrap border px-3 py-1.5 text-xs',
+                        colorClassFilter === id
+                          ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                          : 'border-border bg-background hover:border-[#B68D4C]',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  {Object.keys(colorOverrides).length > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setColorOverrides({})}
+                    >
+                      {t.secB.resetAutoBtn}
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {colorViewMode === 'blocks' ? (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-border text-left text-muted-foreground">
+                        <th className="py-2 pr-3 font-medium">
+                          {t.secB.colBlock}
+                        </th>
+                        <th className="py-2 px-3 font-medium">
+                          {t.secB.colClassAction}
+                        </th>
+                        <th className="py-2 px-3 text-right font-medium">
+                          {t.secB.colVariants}
+                        </th>
+                        <th className="py-2 px-3 text-right font-medium">
+                          {t.secB.colSku}
+                        </th>
+                        <th className="py-2 px-3 text-right font-medium">
+                          {t.secB.colUnits}
+                        </th>
+                        <th className="py-2 px-3 text-right font-medium">
+                          {t.secB.colWholesale}
+                        </th>
+                        <th className="py-2 pl-3 text-right font-medium">
+                          {t.secB.colTextilePct}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredBlocks.map((block) => {
+                        const isExpanded = Boolean(expandedBlocks[block.id]);
+                        const hasChildren = block.entries.length > 0;
+                        return (
+                          <Fragment key={block.id}>
+                            <tr
+                              className={cn(
+                                'border-b border-border/70 transition-colors',
+                                block.isMetalBlock
+                                  ? 'bg-[#FAF5EB]/70'
+                                  : block.isUnclassifiedBlock
+                                    ? 'bg-amber-50/70'
+                                    : 'hover:bg-secondary/30',
+                              )}
+                            >
+                              <td className="py-2.5 pr-3">
+                                <button
+                                  type="button"
+                                  disabled={!hasChildren}
+                                  onClick={() =>
+                                    hasChildren && toggleBlockExpanded(block.id)
+                                  }
+                                  className={cn(
+                                    'flex items-center gap-2 text-left',
+                                    hasChildren
+                                      ? 'cursor-pointer'
+                                      : 'cursor-default opacity-65',
+                                  )}
+                                >
+                                  {hasChildren ? (
+                                    isExpanded ? (
+                                      <ChevronDown className="h-4 w-4 shrink-0 text-[#1B2A4A]" />
+                                    ) : (
+                                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                                    )
+                                  ) : (
+                                    <span className="inline-block w-4 shrink-0" />
+                                  )}
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-3.5 w-3.5 shrink-0 border border-border/60"
+                                    style={{backgroundColor: block.swatchHex}}
+                                  />
+                                  <span className="font-semibold text-[#1B2A4A]">
+                                    {block.title}
+                                  </span>
+                                  {block.classificationState === 'mixed' && (
+                                    <span className="border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                      {t.secB.mixedBadge}
+                                    </span>
+                                  )}
+                                </button>
+                              </td>
+
+                              <td className="py-2.5 px-3">
+                                {block.isMetalBlock ? (
+                                  <span className="inline-block border border-[#B68D4C]/40 bg-[#FAF5EB] px-2.5 py-1 text-[11px] font-medium text-[#8C6B2F]">
+                                    {t.secB.metalExcludedBadge}
+                                  </span>
+                                ) : (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {block.isUnclassifiedBlock && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          toggleBlockExpanded(block.id)
+                                        }
+                                        className="cursor-pointer border border-amber-400 bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-200"
+                                      >
+                                        {t.secB.toClassifyBadge}
+                                      </button>
+                                    )}
+                                    {hasChildren ? (
+                                      <div className="inline-flex border border-border bg-background">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setWholeBlockClassification(
+                                              block.id,
+                                              'carryover',
+                                            )
+                                          }
+                                          className={cn(
+                                            'cursor-pointer whitespace-nowrap px-2.5 py-1 text-[11px] font-medium transition-colors',
+                                            block.classificationState ===
+                                              'carryover'
+                                              ? 'bg-[#1B2A4A] text-[#FBF9F5]'
+                                              : 'text-muted-foreground hover:text-foreground',
+                                          )}
+                                        >
+                                          {t.secB.standardLabel}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setWholeBlockClassification(
+                                              block.id,
+                                              'fashion',
+                                            )
+                                          }
+                                          className={cn(
+                                            'cursor-pointer whitespace-nowrap px-2.5 py-1 text-[11px] font-medium transition-colors',
+                                            block.classificationState ===
+                                              'fashion'
+                                              ? 'bg-[#B68D4C] text-white'
+                                              : 'text-muted-foreground hover:text-foreground',
+                                          )}
+                                        >
+                                          {t.secB.fashionLabel}
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span className="text-[11px] text-muted-foreground">
+                                        {block.defaultClass === 'carryover'
+                                          ? t.secB.standardLabel
+                                          : t.secB.fashionLabel}{' '}
+                                        · {t.secB.zeroOrdered}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-2.5 px-3 text-right tabular-nums">
+                                {block.colorCount}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">
+                                {block.skuCount}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">
+                                {block.units.toLocaleString(numLocale)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-medium tabular-nums">
+                                {formatEuro(block.value)}
+                              </td>
+                              <td className="py-2.5 pl-3 text-right font-semibold text-[#1B2A4A] tabular-nums">
+                                {block.isMetalBlock
+                                  ? t.secB.exclShort
+                                  : `${block.budgetSharePct.toFixed(1)}%`}
+                              </td>
+                            </tr>
+
+                            {isExpanded && hasChildren && (
+                              <tr className="border-b border-border bg-background/80">
+                                <td colSpan={7} className="px-6 py-3">
+                                  <table className="w-full text-xs">
+                                    <thead>
+                                      <tr className="border-b border-border/70 text-left text-[11px] text-muted-foreground">
+                                        <th className="py-1.5 pr-3 font-medium">
+                                          {t.secB.colColorJoor}
+                                        </th>
+                                        <th className="py-1.5 px-2 font-medium">
+                                          {t.secB.colPrimary}
+                                        </th>
+                                        <th className="py-1.5 px-2 font-medium">
+                                          {t.secB.colAssign}
+                                        </th>
+                                        <th className="py-1.5 px-2 text-right font-medium">
+                                          {t.secB.colSku}
+                                        </th>
+                                        <th className="py-1.5 px-2 text-right font-medium">
+                                          {t.secB.colUnits}
+                                        </th>
+                                        <th className="py-1.5 px-2 text-right font-medium">
+                                          {t.secB.colWholesale}
+                                        </th>
+                                        <th className="py-1.5 px-2 text-right font-medium">
+                                          {t.secB.colTextilePct}
+                                        </th>
+                                        {activeSellOut && (
+                                          <th className="py-1.5 pl-2 text-right font-medium">
+                                            {t.secB.colSellThr}
+                                          </th>
+                                        )}
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {block.entries.map((row) => {
+                                        const isCarry =
+                                          row.classification === 'carryover';
+                                        const isFashion =
+                                          row.classification === 'fashion';
+                                        return (
+                                          <tr
+                                            key={row.id}
+                                            className="border-b border-border/40 last:border-0"
+                                          >
+                                            <td className="py-1.5 pr-3 font-medium text-foreground">
+                                              {row.colorName}
+                                            </td>
+                                            <td className="py-1.5 px-2 text-muted-foreground">
+                                              {row.normalizedPrimary}
+                                            </td>
+                                            <td className="py-1.5 px-2">
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                {row.classification ===
+                                                  'unclassified' && (
+                                                  <span className="border border-amber-400 bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                                                    {t.secB.toClassifyBadge}
+                                                  </span>
+                                                )}
+                                                {row.classification ===
+                                                'metal' ? (
+                                                  <span className="text-[11px] text-muted-foreground">
+                                                    {t.secB.metalShortExcluded}
+                                                  </span>
+                                                ) : (
+                                                  <div className="inline-flex border border-border bg-card">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        setColorOverrides(
+                                                          (prev) => ({
+                                                            ...prev,
+                                                            [row.id]:
+                                                              'carryover',
+                                                          }),
+                                                        )
+                                                      }
+                                                      className={cn(
+                                                        'cursor-pointer whitespace-nowrap px-2 py-0.5 text-[11px] font-medium transition-colors',
+                                                        isCarry
+                                                          ? 'bg-[#1B2A4A] text-[#FBF9F5]'
+                                                          : 'text-muted-foreground hover:text-foreground',
+                                                      )}
+                                                    >
+                                                      {t.secB.standardLabel}
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        setColorOverrides(
+                                                          (prev) => ({
+                                                            ...prev,
+                                                            [row.id]:
+                                                              'fashion',
+                                                          }),
+                                                        )
+                                                      }
+                                                      className={cn(
+                                                        'cursor-pointer whitespace-nowrap px-2 py-0.5 text-[11px] font-medium transition-colors',
+                                                        isFashion
+                                                          ? 'bg-[#B68D4C] text-white'
+                                                          : 'text-muted-foreground hover:text-foreground',
+                                                      )}
+                                                    >
+                                                      {t.secB.fashionLabel}
+                                                    </button>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            </td>
+                                            <td className="py-1.5 px-2 text-right tabular-nums">
+                                              {row.skuCount}
+                                            </td>
+                                            <td className="py-1.5 px-2 text-right tabular-nums">
+                                              {row.units.toLocaleString(
+                                                numLocale,
+                                              )}
+                                            </td>
+                                            <td className="py-1.5 px-2 text-right font-medium tabular-nums">
+                                              {formatEuro(row.value)}
+                                            </td>
+                                            <td className="py-1.5 px-2 text-right tabular-nums">
+                                              {row.classification === 'metal'
+                                                ? t.secB.exclShort
+                                                : `${row.budgetSharePct.toFixed(1)}%`}
+                                            </td>
+                                            {activeSellOut && (
+                                              <td className="py-1.5 pl-2 text-right tabular-nums">
+                                                {row.sellThroughPct !==
+                                                undefined ? (
+                                                  <span
+                                                    className={cn(
+                                                      'font-medium',
+                                                      row.lowCoverageAlert
+                                                        ? 'text-[#B91C1C]'
+                                                        : 'text-emerald-800',
+                                                    )}
+                                                  >
+                                                    {row.sellThroughPct.toFixed(
+                                                      1,
+                                                    )}
+                                                    %
+                                                  </span>
+                                                ) : (
+                                                  '—'
+                                                )}
+                                              </td>
+                                            )}
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                  </table>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-border text-left text-muted-foreground">
+                        <th className="py-2 pr-3 font-medium">
+                          {t.secB.colColorJoor}
+                        </th>
+                        <th className="py-2 px-3 font-medium">
+                          {t.secB.colBlock}
+                        </th>
+                        <th className="py-2 px-3 font-medium">
+                          {t.secB.colClassAction}
+                        </th>
+                        <th className="py-2 px-3 text-right font-medium">
+                          {t.secB.colSku}
+                        </th>
+                        <th className="py-2 px-3 text-right font-medium">
+                          {t.secB.colUnits}
+                        </th>
+                        <th className="py-2 px-3 text-right font-medium">
+                          {t.secB.metricBudget}
+                        </th>
+                        <th className="py-2 px-3 text-right font-medium">
+                          {t.secB.colTextilePct}
+                        </th>
+                        {activeSellOut && (
+                          <th className="py-2 pl-3 text-right font-medium">
+                            {t.secB.colSellThrFull}
+                          </th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredColors.map((row) => {
+                        const isCarry = row.classification === 'carryover';
+                        const isFashion = row.classification === 'fashion';
+                        return (
+                          <tr
+                            key={row.id}
+                            className="border-b border-border/60 last:border-0 hover:bg-secondary/30"
+                          >
+                            <td className="py-2.5 pr-3 font-medium text-foreground">
+                              <p>{row.colorName}</p>
+                              <p className="text-[11px] text-muted-foreground">
+                                {t.secB.colPrimary}: {row.normalizedPrimary}
+                              </p>
+                            </td>
+                            <td className="py-2.5 px-3 text-muted-foreground">
+                              {row.macroBlockTitle}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              {row.classification === 'metal' ? (
+                                <span className="border border-[#B68D4C]/40 bg-[#FAF5EB] px-2 py-1 text-[11px] font-medium text-[#8C6B2F]">
+                                  {t.secB.metalShortExcluded}
+                                </span>
+                              ) : (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {row.classification === 'unclassified' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setColorOverrides((prev) => ({
+                                          ...prev,
+                                          [row.id]: 'fashion',
+                                        }))
+                                      }
+                                      className="cursor-pointer border border-amber-400 bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-200"
+                                    >
+                                      {t.secB.toClassifyBadge}
+                                    </button>
+                                  )}
+                                  <div className="inline-flex border border-border bg-background">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setColorOverrides((prev) => ({
+                                          ...prev,
+                                          [row.id]: 'carryover',
+                                        }))
+                                      }
+                                      className={cn(
+                                        'cursor-pointer whitespace-nowrap px-2.5 py-1 text-[11px] font-medium transition-colors',
+                                        isCarry
+                                          ? 'bg-[#1B2A4A] text-[#FBF9F5]'
+                                          : 'text-muted-foreground hover:text-foreground',
+                                      )}
+                                    >
+                                      {t.secB.standardLabel}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setColorOverrides((prev) => ({
+                                          ...prev,
+                                          [row.id]: 'fashion',
+                                        }))
+                                      }
+                                      className={cn(
+                                        'cursor-pointer whitespace-nowrap px-2.5 py-1 text-[11px] font-medium transition-colors',
+                                        isFashion
+                                          ? 'bg-[#B68D4C] text-white'
+                                          : 'text-muted-foreground hover:text-foreground',
+                                      )}
+                                    >
+                                      {t.secB.fashionLabel}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">
+                              {row.skuCount}
+                            </td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">
+                              {row.units.toLocaleString(numLocale)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-medium tabular-nums">
+                              {formatEuro(row.value)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-medium text-[#1B2A4A] tabular-nums">
+                              {row.classification === 'metal'
+                                ? t.secB.exclShort
+                                : `${row.budgetSharePct.toFixed(1)}%`}
+                            </td>
+                            {activeSellOut && (
+                              <td className="py-2.5 pl-3 text-right tabular-nums">
+                                {row.sellThroughPct !== undefined ? (
+                                  <span
+                                    className={cn(
+                                      'font-medium',
+                                      row.lowCoverageAlert
+                                        ? 'text-[#B91C1C]'
+                                        : 'text-emerald-800',
+                                    )}
+                                  >
+                                    {row.sellThroughPct.toFixed(1)}%
+                                    {row.lowCoverageAlert
+                                      ? t.secB.lowCoverageSuffix
+                                      : ''}
+                                  </span>
+                                ) : (
+                                  <span className="text-muted-foreground">—</span>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* ===================== SEZIONE C: PROFONDITÀ VS AMPIEZZA ===================== */}
+        {activeTab === 'depth' && (
+          <section className="mt-6 space-y-6">
+            {/* Scatter Plot + Summary */}
+            <div className="grid gap-6 lg:grid-cols-12">
+              <div className="border border-border bg-card p-5 lg:col-span-8">
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-2xl text-[#1B2A4A]">
+                      {t.secC.matrixTitle}
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      {t.secC.matrixSub}
+                    </p>
+                  </div>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t.secC.iconicsBadge(
+                      depthAnalysis.iconicCount,
+                      depthAnalysis.hasSellOutIconics,
+                    )}
+                  </span>
+                </div>
+
+                <div className="h-[320px] w-full">
+                  <ResponsiveContainer width="100%" height={320}>
+                    <ScatterChart
+                      margin={{top: 16, right: 20, left: -6, bottom: 10}}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E5DDD0" />
+                      <XAxis
+                        type="number"
+                        dataKey="optionVariants"
+                        name={t.secC.colVariants}
+                        allowDecimals={false}
+                        tick={{fontSize: 11, fill: CHARCOAL}}
+                        label={{
+                          value: t.secC.xAxisLabel,
+                          position: 'insideBottom',
+                          offset: -4,
+                          fontSize: 11,
+                          fill: '#6E655B',
+                        }}
+                      />
+                      <YAxis
+                        type="number"
+                        dataKey="avgDepthPerSize"
+                        name={t.secC.colAvgDepth}
+                        tick={{fontSize: 11, fill: CHARCOAL}}
+                        label={{
+                          value: t.secC.yAxisLabel,
+                          angle: -90,
+                          position: 'insideLeft',
+                          fontSize: 11,
+                          fill: '#6E655B',
+                        }}
+                      />
+                      <ZAxis
+                        type="number"
+                        dataKey="value"
+                        range={[50, 360]}
+                        name={t.secC.colBudget}
+                      />
+                      <Tooltip
+                        cursor={{strokeDasharray: '3 3'}}
+                        content={({active, payload}) => {
+                          if (!active || !payload?.length) return null;
+                          const item = payload[0]?.payload as
+                            | (typeof depthAnalysis.skus)[number]
+                            | undefined;
+                          if (!item) return null;
+                          return (
+                            <div className="border border-border bg-card p-3 text-xs shadow-sm">
+                              <p className="font-semibold text-[#1B2A4A]">
+                                {item.styleName} · {item.colorName}
+                              </p>
+                              <p className="text-muted-foreground">
+                                {item.categoryLabel} · {riskLabels[item.risk]}
+                              </p>
+                              <p className="mt-1 tabular-nums">
+                                {t.secC.tooltipVariants} {item.optionVariants} ·{' '}
+                                {t.secC.tooltipDepth}{' '}
+                                {item.avgDepthPerSize.toFixed(1)}
+                              </p>
+                              <p className="tabular-nums">
+                                {t.secC.tooltipSizes4648}{' '}
+                                {item.size46Qty.toFixed(1)} /{' '}
+                                {item.size48Qty.toFixed(1)} {pcsUnit} ·{' '}
+                                {formatEuro(item.value)}
+                              </p>
+                            </div>
+                          );
+                        }}
+                      />
+                      <Legend wrapperStyle={{fontSize: '12px'}} />
+                      <ReferenceLine
+                        y={3}
+                        stroke={CAMEL}
+                        strokeDasharray="4 4"
+                        label={{
+                          value: t.secC.refThreshold,
+                          position: 'insideTopRight',
+                          fill: '#8C6B2F',
+                          fontSize: 11,
+                        }}
+                      />
+                      <Scatter
+                        name={t.secC.scatterHigh}
+                        data={scatterGroups.high}
+                        fill={CRIMSON}
+                      />
+                      <Scatter
+                        name={t.secC.scatterMed}
+                        data={scatterGroups.medium}
+                        fill={AMBER}
+                      />
+                      <Scatter
+                        name={t.secC.scatterLow}
+                        data={scatterGroups.low}
+                        fill={SAGE}
+                      />
+                    </ScatterChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* What-If Simulator */}
+              <div className="border border-border bg-card p-5 lg:col-span-4">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-[#1B2A4A]" />
+                  <p className="eyebrow">{t.secC.whatIfEyebrow}</p>
+                </div>
+                <h2 className="mt-1 font-display text-2xl text-[#1B2A4A]">
+                  {t.secC.whatIfTitle}
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t.secC.whatIfDesc}
+                </p>
+
+                <div className="mt-4">
+                  <div className="flex justify-between text-xs">
+                    <span>{t.secC.cutSliderLabel}</span>
+                    <span className="font-semibold text-[#1B2A4A] tabular-nums">
+                      {cutPercent}% ({whatIf.skusCutCount} SKU)
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={50}
+                    step={5}
+                    value={cutPercent}
+                    onChange={(e) => setCutPercent(Number(e.target.value))}
+                    className="mt-1.5 w-full accent-[#1B2A4A]"
+                  />
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-border pt-4 text-xs tabular-nums">
+                  <div className="border border-border bg-background p-3">
+                    <p className="text-muted-foreground">
+                      {t.secC.freedBudgetLabel}
+                    </p>
+                    <p className="mt-1 font-display text-xl text-[#9E7C38]">
+                      {formatEuro(whatIf.freedBudget)}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {t.secC.reallocatedUnits(
+                        whatIf.freedUnits.toLocaleString(numLocale),
+                      )}
+                    </p>
+                  </div>
+                  <div className="border border-border bg-background p-3">
+                    <p className="text-muted-foreground">
+                      {t.secC.iconicDepthLabel}
+                    </p>
+                    <p className="mt-1 font-display text-xl text-emerald-800">
+                      {whatIf.beforeAvgDepthIconic.toFixed(1)} →{' '}
+                      {whatIf.afterAvgDepthIconic.toFixed(1)}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {t.secC.avgUnitsPerSize}
+                    </p>
+                  </div>
+                  <div className="border border-border bg-background p-3">
+                    <p className="text-muted-foreground">
+                      {t.secC.highRiskSkuLabel}
+                    </p>
+                    <p className="mt-1 font-display text-xl text-[#1B2A4A]">
+                      {whatIf.beforeHighRiskCount} → {whatIf.afterHighRiskCount}
+                    </p>
+                  </div>
+                  <div className="border border-border bg-background p-3">
+                    <p className="text-muted-foreground">
+                      {t.secC.netCollectionLabel}
+                    </p>
+                    <p className="mt-1 font-display text-xl text-[#1B2A4A]">
+                      {whatIf.skusRemainingCount} SKU
+                    </p>
+                  </div>
+                </div>
+
+                {whatIf.boostedIconics.length > 0 && (
+                  <div className="mt-4 border-t border-border pt-3 text-xs">
+                    <p className="eyebrow">{t.secC.topBoostedLabel}</p>
+                    <ul className="mt-2 space-y-1.5">
+                      {whatIf.boostedIconics.slice(0, 4).map((ic) => (
+                        <li
+                          key={ic.skuKey}
+                          className="flex items-center justify-between gap-2 tabular-nums"
+                        >
+                          <span className="truncate font-medium">
+                            {ic.styleName} · {ic.colorName}
+                          </span>
+                          <span className="shrink-0 font-semibold text-emerald-800">
+                            +{ic.addedUnits} {pcsUnit} ({ic.afterUnits})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Analytical Broken-Sizes Risk Table */}
+            <div className="border border-border bg-card p-5">
+              <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="font-display text-2xl text-[#1B2A4A]">
+                    {t.secC.riskTableTitle(filteredSkus.length)}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {t.secC.riskTableDesc}
+                  </p>
+                </div>
+
+                <div className="no-print flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={skuSearch}
+                      onChange={(e) => setSkuSearch(e.target.value)}
+                      placeholder={t.secC.searchSkuPlaceholder}
+                      className="h-8 border border-input bg-background pl-8 pr-3 text-xs"
+                    />
+                  </div>
+                  {(
+                    [
+                      ['all', t.secB.filterAll],
+                      ['high', t.secC.filterHigh],
+                      ['medium', t.secC.filterMedium],
+                      ['iconic', t.secC.filterIconic],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setSkuRiskFilter(id)}
+                      className={cn(
+                        'cursor-pointer whitespace-nowrap border px-3 py-1.5 text-xs',
+                        skuRiskFilter === id
+                          ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                          : 'border-border bg-background hover:border-[#B68D4C]',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-left text-muted-foreground">
+                      <th className="py-2 pr-3 font-medium">
+                        {t.secC.colModel}
+                      </th>
+                      <th className="py-2 px-3 font-medium">
+                        {t.secC.colColor}
+                      </th>
+                      <th className="py-2 px-3 text-right font-medium">
+                        {t.secC.colVariants}
+                      </th>
+                      <th className="py-2 px-3 text-right font-medium">
+                        {t.secC.colTotalUnits}
+                      </th>
+                      <th className="py-2 px-3 text-right font-medium">
+                        {t.secC.colSizes4648}
+                      </th>
+                      <th className="py-2 px-3 text-right font-medium">
+                        {t.secC.colAvgDepth}
+                      </th>
+                      <th className="py-2 px-3 text-right font-medium">
+                        {t.secC.colBudget}
+                      </th>
+                      {activeSellOut && (
+                        <th className="py-2 px-3 text-right font-medium">
+                          {t.secB.colSellThr}
+                        </th>
+                      )}
+                      <th className="py-2 pl-3 font-medium">
+                        {t.secC.colStatusAction}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSkus.slice(0, 120).map((sku) => {
+                      const isHigh = sku.risk === 'high';
+                      const isMed = sku.risk === 'medium';
+                      return (
+                        <tr
+                          key={sku.skuKey}
+                          className={cn(
+                            'border-b border-border/60 last:border-0',
+                            isHigh
+                              ? 'bg-red-50/55 hover:bg-red-50/80'
+                              : 'hover:bg-secondary/30',
+                          )}
+                        >
+                          <td className="py-2 pr-3">
+                            <div className="flex items-center gap-2.5">
+                              <RemoteImage
+                                src={sku.image}
+                                alt={sku.styleName}
+                                className="h-11 w-9 shrink-0 border border-border"
+                              />
+                              <div className="min-w-0">
+                                <p className="font-medium text-foreground">
+                                  {sku.styleName}
+                                  {sku.isIconic && (
+                                    <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#9E7C38]">
+                                      · {t.secC.iconicTag}
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="text-[11px] text-muted-foreground">
+                                  {sku.categoryLabel} · GR {sku.gr}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-2 px-3">{sku.colorName}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">
+                            {sku.optionVariants}
+                          </td>
+                          <td className="py-2 px-3 text-right font-medium tabular-nums">
+                            {sku.units.toLocaleString(numLocale)}
+                          </td>
+                          <td
+                            className={cn(
+                              'py-2 px-3 text-right font-semibold tabular-nums',
+                              isHigh
+                                ? 'text-[#B91C1C]'
+                                : isMed
+                                  ? 'text-amber-800'
+                                  : 'text-emerald-800',
+                            )}
+                          >
+                            {sku.size46Qty.toFixed(1)} /{' '}
+                            {sku.size48Qty.toFixed(1)} {pcsUnit}
+                          </td>
+                          <td className="py-2 px-3 text-right tabular-nums">
+                            {sku.avgDepthPerSize.toFixed(1)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-medium tabular-nums">
+                            {formatEuro(sku.value)}
+                          </td>
+                          {activeSellOut && (
+                            <td className="py-2 px-3 text-right tabular-nums">
+                              {sku.sellThroughPct !== undefined
+                                ? `${sku.sellThroughPct.toFixed(1)}%`
+                                : '—'}
+                            </td>
+                          )}
+                          <td className="py-2 pl-3">
+                            <p
+                              className={cn(
+                                'font-semibold',
+                                isHigh
+                                  ? 'text-[#B91C1C]'
+                                  : isMed
+                                    ? 'text-amber-800'
+                                    : 'text-emerald-800',
+                              )}
+                            >
+                              {riskLabels[sku.risk]}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {sku.recommendation}
+                            </p>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {filteredSkus.length > 120 && (
+                  <p className="mt-3 text-center text-xs text-muted-foreground">
+                    {t.secC.limitNotice(filteredSkus.length)}
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ===================== SEZIONE D: AUDIT ORDINE VS STORICO (1/12) ===================== */}
+        {activeTab === 'audit' && (
+          <section className="mt-6 space-y-6">
+            {/* Benchmark Management & Data Source Bar */}
+            <div className="border border-border bg-card p-5 space-y-4">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex items-start gap-3">
+                  <div
+                    className={cn(
+                      'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center border',
+                      auditAnalysis.mode === 'benchmark'
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : 'border-border bg-secondary text-muted-foreground',
+                    )}
+                  >
+                    <Database className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {auditAnalysis.mode === 'benchmark' ? (
+                        <span className="inline-flex items-center gap-1.5 border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
+                          <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                          {t.secD.benchmarkActiveBadge(
+                            benchmarkState.fileName,
+                            benchmarkState.cutOffLabel,
+                          )}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 border border-border bg-secondary px-2.5 py-0.5 text-[11px] font-semibold text-foreground">
+                          <span className="h-2 w-2 rounded-full bg-slate-400" />
+                          {t.secD.standaloneBadge}
+                        </span>
+                      )}
+                      {benchmarkLoading && (
+                        <span className="text-xs text-muted-foreground">
+                          {t.secD.loadingHist}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      {auditAnalysis.mode === 'benchmark'
+                        ? t.secD.benchmarkMeta(
+                            benchmarkStores.length,
+                            benchmarkState.rows.length,
+                          )
+                        : t.secD.standaloneMeta}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="no-print flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="whitespace-nowrap border-[#1B2A4A]/30 text-[#1B2A4A] hover:bg-[#1B2A4A]/5"
+                    onClick={() => benchmarkInputRef.current?.click()}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    {t.secD.uploadCurveBtn}
+                  </Button>
+
+                  {(!benchmarkState.isDefault || benchmarkState.isCleared) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="whitespace-nowrap border-[#B68D4C]/60 text-[#9E7C38] hover:bg-[#FAF5EB]"
+                      onClick={() => {
+                        void loadDefaultHistoricalBenchmark(true);
+                        toast.success(t.secD.restoreDbToast);
+                      }}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      {t.secD.restoreDbBtn}
+                    </Button>
+                  )}
+
+                  {auditAnalysis.mode === 'benchmark' && !confirmClearBenchmark && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="whitespace-nowrap text-destructive border-destructive/30 hover:bg-destructive/5"
+                      onClick={() => setConfirmClearBenchmark(true)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t.secD.clearCurveBtn}
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Inline non-native delete confirmation */}
+              {confirmClearBenchmark && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border border-red-300 bg-red-50/70 px-4 py-2.5 text-xs text-red-900">
+                  <span>
+                    {t.secD.confirmClearMsg(benchmarkState.fileName)}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-3 text-xs bg-white"
+                      onClick={() => setConfirmClearBenchmark(false)}
+                    >
+                      {t.cancel}
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="h-7 px-3 text-xs bg-[#B91C1C] text-white hover:bg-[#991B1B]"
+                      onClick={handleClearBenchmarkConfirmed}
+                    >
+                      {t.secD.confirmClearBtn}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Order Input Source + Sub-View Toggle + Store Mapping */}
+              <div className="flex flex-col gap-3 border-t border-border/70 pt-3.5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="eyebrow mr-1">{t.secD.orderSourceLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomAuditOrders(null);
+                      setCustomAuditOrderName(null);
+                    }}
+                    className={cn(
+                      'cursor-pointer whitespace-nowrap border px-3 py-1.5 font-medium transition-colors',
+                      !customAuditOrders
+                        ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                        : 'border-border bg-background hover:border-[#B68D4C]',
+                    )}
+                  >
+                    {t.secD.activeOrderBtn(orders.length)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => auditOrderInputRef.current?.click()}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap border px-3 py-1.5 font-medium transition-colors',
+                      customAuditOrders
+                        ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                        : 'border-border bg-background hover:border-[#B68D4C]',
+                    )}
+                  >
+                    <Upload className="h-3 w-3" />
+                    {customAuditOrderName
+                      ? t.secD.customOrderFile(customAuditOrderName)
+                      : t.secD.uploadOrderBtn}
+                  </button>
+
+                  {auditAnalysis.mode === 'benchmark' && (
+                    <label className="ml-0 flex items-center gap-1.5 sm:ml-2">
+                      <span className="text-muted-foreground whitespace-nowrap">
+                        {t.secD.targetHistLabel}
+                      </span>
+                      <select
+                        value={auditFallbackStore}
+                        onChange={(e) => setAuditFallbackStore(e.target.value)}
+                        className="h-8 border border-input bg-background px-2 text-xs"
+                      >
+                        <option value="__AUTO__">{t.secD.targetAuto}</option>
+                        <option value="__CONSOLIDATED__">
+                          {t.secD.targetConsolidated}
+                        </option>
+                        {benchmarkStores.map((st) => (
+                          <option key={st.code} value={st.code}>
+                            {st.code} · {st.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex border border-border bg-background">
+                    <button
+                      type="button"
+                      onClick={() => setAuditSubView('executive')}
+                      className={cn(
+                        'cursor-pointer px-3 py-1.5 text-xs font-medium whitespace-nowrap',
+                        auditSubView === 'executive'
+                          ? 'bg-[#1B2A4A] text-[#FBF9F5]'
+                          : 'text-foreground hover:bg-secondary/40',
+                      )}
+                    >
+                      {t.secD.subExecutive}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAuditSubView('buyer')}
+                      className={cn(
+                        'cursor-pointer px-3 py-1.5 text-xs font-medium whitespace-nowrap',
+                        auditSubView === 'buyer'
+                          ? 'bg-[#1B2A4A] text-[#FBF9F5]'
+                          : 'text-foreground hover:bg-secondary/40',
+                      )}
+                    >
+                      {t.secD.subBuyer}
+                    </button>
+                  </div>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="whitespace-nowrap"
+                    onClick={() => {
+                      exportAuditReportCsv(
+                        auditAnalysis,
+                        benchmarkState.fileName,
+                        lang,
+                      );
+                      toast.success(t.secD.exportCsvToast);
+                    }}
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                    {t.secD.exportCsvBtn}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="whitespace-nowrap"
+                    onClick={() => {
+                      toast.info(t.secD.exportXlsxToast);
+                      exportAuditReportXlsx(
+                        auditAnalysis,
+                        benchmarkState.fileName,
+                        lang,
+                      ).catch((err) => {
+                        console.error(err);
+                        toast.error(t.secD.exportXlsxError);
+                      });
+                    }}
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    {t.secD.exportXlsxBtn}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* 4 Executive Audit KPIs */}
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="border border-border bg-card p-5">
+                <p className="eyebrow">{t.secD.kpiOrderedTitle}</p>
+                <p className="mt-2 font-display text-3xl text-[#1B2A4A] tabular-nums">
+                  {auditAnalysis.kpis.totalOrderedUnits.toLocaleString(
+                    numLocale,
+                  )}{' '}
+                  <span className="text-base font-sans text-muted-foreground">
+                    {pcsUnit}
+                  </span>
+                </p>
+                <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+                  {auditAnalysis.mode === 'benchmark'
+                    ? t.secD.kpiOrderedBench(
+                        auditAnalysis.kpis.totalHistoricalSellIn.toLocaleString(
+                          numLocale,
+                        ),
+                      )
+                    : t.secD.kpiOrderedStandalone}
+                </p>
+              </div>
+
+              <div className="border border-border bg-card p-5">
+                <p className="eyebrow">{t.secD.kpiAlignTitle}</p>
+                <p
+                  className={cn(
+                    'mt-2 font-display text-3xl tabular-nums',
+                    auditAnalysis.kpis.globalAlignmentScore >= 85
+                      ? 'text-emerald-800'
+                      : auditAnalysis.kpis.globalAlignmentScore >= 70
+                        ? 'text-amber-800'
+                        : 'text-[#B91C1C]',
+                  )}
+                >
+                  {auditAnalysis.kpis.globalAlignmentScore.toFixed(1)}%
+                </p>
+                <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+                  {t.secD.kpiAlignSub(
+                    auditAnalysis.kpis.alignedRowsCount,
+                    auditAnalysis.kpis.totalRowsCount,
+                  )}
+                </p>
+              </div>
+
+              <div className="border border-border bg-card p-5">
+                <p className="eyebrow">{t.secD.kpiOverTitle}</p>
+                <p className="mt-2 font-display text-3xl text-[#B91C1C] tabular-nums">
+                  +
+                  {auditAnalysis.kpis.overBuyingUnits.toLocaleString(numLocale)}{' '}
+                  <span className="text-base font-sans text-muted-foreground">
+                    {pcsUnit}
+                  </span>
+                </p>
+                <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+                  {auditAnalysis.kpis.overBuyingValue > 0
+                    ? t.secD.kpiOverValSub(
+                        formatEuro(auditAnalysis.kpis.overBuyingValue),
+                      )
+                    : t.secD.kpiOverFallback}
+                </p>
+              </div>
+
+              <div className="border border-border bg-card p-5">
+                <p className="eyebrow">{t.secD.kpiUnderTitle}</p>
+                <p className="mt-2 font-display text-3xl text-[#B45309] tabular-nums">
+                  -
+                  {auditAnalysis.kpis.underBuyingUnits.toLocaleString(
+                    numLocale,
+                  )}{' '}
+                  <span className="text-base font-sans text-muted-foreground">
+                    {pcsUnit}
+                  </span>
+                </p>
+                <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+                  {auditAnalysis.kpis.conflictCount > 0
+                    ? t.secD.kpiConflictsSub(auditAnalysis.kpis.conflictCount)
+                    : t.secD.kpiUnderFallback}
+                </p>
+              </div>
+            </div>
+
+            {/* ======== SUB-VISTA 1: VISTA EXECUTIVE (PRODUCT MANAGER) ======== */}
+            {auditSubView === 'executive' && (
+              <div className="grid gap-6 lg:grid-cols-12">
+                {/* Matrice di Rischio Negozio x Categoria */}
+                <div className="border border-border bg-card p-5 lg:col-span-8">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-3">
+                    <div>
+                      <h2 className="font-display text-2xl text-[#1B2A4A]">
+                        {t.secD.matrixTitle}
+                      </h2>
+                      <p className="text-xs text-muted-foreground">
+                        {t.secD.matrixSub}
+                      </p>
+                    </div>
+                    <span className="text-xs text-muted-foreground">
+                      {t.secD.matrixLegend}
+                    </span>
+                  </div>
+
+                  {auditAnalysis.matrixCells.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-muted-foreground">
+                      {t.secD.matrixEmpty}
+                    </p>
+                  ) : (
+                    <div className="mt-4 overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-border text-left text-muted-foreground">
+                            <th className="py-2 pr-3 font-medium">
+                              {t.secD.colStoreDest}
+                            </th>
+                            {auditAnalysis.categoryList.map((cat) => (
+                              <th
+                                key={cat}
+                                className="py-2 px-2 text-center font-medium whitespace-nowrap"
+                              >
+                                {cat}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {auditAnalysis.storeList.map((st) => (
+                            <tr
+                              key={st.code}
+                              className="border-b border-border/60 last:border-0"
+                            >
+                              <td className="py-2.5 pr-3">
+                                <p className="font-semibold text-[#1B2A4A]">
+                                  {st.name}
+                                </p>
+                                <p className="text-[11px] text-muted-foreground">
+                                  {st.code}
+                                </p>
+                              </td>
+                              {auditAnalysis.categoryList.map((cat) => {
+                                const cell = auditAnalysis.matrixCells.find(
+                                  (c) =>
+                                    c.codiceNegozio === st.code &&
+                                    c.categoriaMerceologica === cat,
+                                );
+                                if (!cell) {
+                                  return (
+                                    <td
+                                      key={cat}
+                                      className="py-2 px-2 text-center text-muted-foreground/50"
+                                    >
+                                      —
+                                    </td>
+                                  );
+                                }
+                                const tone =
+                                  cell.status === 'green'
+                                    ? 'border-emerald-300 bg-emerald-50/75 text-emerald-900 hover:bg-emerald-100/80'
+                                    : cell.status === 'amber'
+                                      ? 'border-amber-300 bg-amber-50/80 text-amber-900 hover:bg-amber-100/80'
+                                      : 'border-red-300 bg-red-50/80 text-red-900 hover:bg-red-100/80';
+                                return (
+                                  <td key={cat} className="py-2 px-1.5 text-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setAuditFilterStore(st.code);
+                                        setAuditFilterCategory(cat);
+                                        setAuditFilterScale('all');
+                                        setAuditFilterStatus('all');
+                                        setAuditSubView('buyer');
+                                      }}
+                                      className={cn(
+                                        'w-full cursor-pointer border px-2 py-1.5 text-center transition-colors tabular-nums',
+                                        tone,
+                                      )}
+                                        title={`${st.name} · ${cat}`}
+                                      >
+                                        <p className="font-semibold">
+                                          {cell.alignmentScore.toFixed(0)}%
+                                        </p>
+                                        <p className="text-[10px] opacity-85">
+                                          {cell.orderUnits} {pcsUnit}
+                                          {cell.conflictCount > 0
+                                            ? ` · ${cell.conflictCount}!`
+                                            : ''}
+                                        </p>
+                                      </button>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Alert Anomalie Anagrafica / Stock */}
+                  <div className="border border-border bg-card p-5 lg:col-span-4">
+                    <div className="flex items-center gap-2 border-b border-border pb-3">
+                      <ShieldAlert className="h-4 w-4 text-[#B45309]" />
+                      <div>
+                        <p className="eyebrow">{t.secD.anomaliesTitle}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {t.secD.anomaliesCount(auditAnalysis.anomalies.length)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {auditAnalysis.mode === 'standalone' ? (
+                      <p className="mt-4 text-xs text-muted-foreground">
+                        {t.secD.anomaliesStandalone}
+                      </p>
+                    ) : auditAnalysis.anomalies.length === 0 ? (
+                      <div className="mt-4 border border-emerald-300 bg-emerald-50/60 p-3 text-xs text-emerald-900">
+                        {t.secD.anomaliesNone}
+                      </div>
+                    ) : (
+                      <div className="mt-3 max-h-[380px] space-y-2.5 overflow-y-auto pr-1">
+                        {auditAnalysis.anomalies.map((an) => (
+                          <div
+                            key={an.id}
+                            className={cn(
+                              'border p-3 text-xs',
+                              an.severity === 'critical'
+                                ? 'border-red-300 bg-red-50/75 text-red-900'
+                                : 'border-amber-300 bg-amber-50/75 text-amber-900',
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-2 font-semibold">
+                              <span>
+                                {an.kind === 'transfer'
+                                  ? t.secD.anomKindTransfer
+                                  : an.kind === 'verifica_stock'
+                                    ? t.secD.anomKindStock
+                                    : t.secD.anomKindMicro}
+                              </span>
+                              <span className="tabular-nums text-[11px] opacity-80">
+                                {an.codiceNegozio}
+                              </span>
+                            </div>
+                            <p className="mt-1 opacity-90">{an.message}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+            {/* ======== SUB-VISTA 2: VISTA OPERATIVA (BUYER) ======== */}
+            {auditSubView === 'buyer' && (
+              <div className="space-y-6">
+                {/* Buyer Filter Strip */}
+                <div className="border border-border bg-card p-4">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <label className="text-xs">
+                      <span className="eyebrow block mb-1">
+                        {t.secD.filterStore}
+                      </span>
+                      <select
+                        value={effectiveAuditStore}
+                        onChange={(e) => setAuditFilterStore(e.target.value)}
+                        className="h-9 w-full border border-input bg-background px-2.5 text-xs"
+                      >
+                        <option value="all">
+                          {t.secD.filterAllStores(
+                            auditAnalysis.storeList.length,
+                          )}
+                        </option>
+                        {auditAnalysis.storeList.map((s) => (
+                          <option key={s.code} value={s.code}>
+                            {s.name} ({s.code})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="eyebrow block mb-1">
+                        {t.secD.filterCat}
+                      </span>
+                      <select
+                        value={effectiveAuditCat}
+                        onChange={(e) => setAuditFilterCategory(e.target.value)}
+                        className="h-9 w-full border border-input bg-background px-2.5 text-xs"
+                      >
+                        <option value="all">{t.secD.filterAllCats}</option>
+                        {auditAnalysis.categoryList.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="eyebrow block mb-1">
+                        {t.secD.filterScale}
+                      </span>
+                      <select
+                        value={effectiveAuditScale}
+                        onChange={(e) => setAuditFilterScale(e.target.value)}
+                        className="h-9 w-full border border-input bg-background px-2.5 text-xs"
+                      >
+                        <option value="all">{t.secD.filterAllScales}</option>
+                        {auditAnalysis.scaleList.map((sc) => (
+                          <option key={sc} value={sc}>
+                            {sc}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="eyebrow block mb-1">
+                        {t.secD.filterStatus}
+                      </span>
+                      <select
+                        value={auditFilterStatus}
+                        onChange={(e) =>
+                          setAuditFilterStatus(
+                            e.target.value as typeof auditFilterStatus,
+                          )
+                        }
+                        className="h-9 w-full border border-input bg-background px-2.5 text-xs"
+                      >
+                        <option value="all">
+                          {t.secD.filterAllStates(auditAnalysis.rows.length)}
+                        </option>
+                        <option value="conflict">
+                          {t.secD.filterOnlyConflicts(
+                            auditAnalysis.kpis.conflictCount,
+                          )}
+                        </option>
+                        <option value="sovra_ordinato">
+                          {t.secD.filterOver}
+                        </option>
+                        <option value="sotto_ordinato">
+                          {t.secD.filterUnder}
+                        </option>
+                        <option value="allineato">
+                          {t.secD.filterAligned}
+                        </option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+
+                {/* 3-Series Comparison Chart */}
+                <div className="border border-border bg-card p-5">
+                  <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                    <div>
+                      <h2 className="font-display text-2xl text-[#1B2A4A]">
+                        {t.secD.chart3Title}
+                      </h2>
+                      <p className="text-xs text-muted-foreground">
+                        {t.secD.chart3Selection}{' '}
+                        <span className="font-medium text-foreground">
+                          {auditChartSlice.label}
+                        </span>
+                      </p>
+                    </div>
+                    <p className="text-xs font-medium text-muted-foreground tabular-nums">
+                      {t.secD.chart3Summary(
+                        auditChartSlice.orderUnits.toLocaleString(numLocale),
+                        auditChartSlice.alignmentScore,
+                      )}
+                    </p>
+                  </div>
+
+                  {auditChartSlice.data.length === 0 ? (
+                    <p className="py-16 text-center text-xs text-muted-foreground">
+                      {t.secD.chart3Empty}
+                    </p>
+                  ) : (
+                    <div className="h-[320px] w-full">
+                      <ResponsiveContainer width="100%" height={320}>
+                        <ComposedChart
+                          data={auditChartSlice.data}
+                          margin={{top: 10, right: 16, left: -12, bottom: 5}}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E5DDD0" />
+                          <XAxis
+                            dataKey="taglia"
+                            tick={{fontSize: 11, fill: CHARCOAL}}
+                          />
+                          <YAxis
+                            tickFormatter={(v) => `${v}%`}
+                            tick={{fontSize: 11, fill: CHARCOAL}}
+                          />
+                          <Tooltip
+                            formatter={(value: unknown, name: unknown) => [
+                              `${Number(value ?? 0).toFixed(1)}%`,
+                              String(name ?? ''),
+                            ]}
+                            labelFormatter={(l) =>
+                              t.secA.tooltipSize(String(l ?? ''))
+                            }
+                            contentStyle={{
+                              backgroundColor: '#FDFCF9',
+                              border: '1px solid #D9CFC0',
+                              fontSize: '12px',
+                            }}
+                          />
+                          <Legend wrapperStyle={{fontSize: '12px'}} />
+                          <Bar
+                            dataKey="quotaOrdinePct"
+                            name={t.secD.seriesOrder}
+                            fill={NAVY}
+                            barSize={28}
+                            radius={[2, 2, 0, 0]}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="curvaConsigliataPct"
+                            name={
+                              auditAnalysis.mode === 'benchmark'
+                                ? t.secD.seriesRecommended
+                                : t.secD.seriesGaussian
+                            }
+                            stroke={CAMEL}
+                            strokeWidth={2.5}
+                            dot={{r: 4, fill: CAMEL}}
+                          />
+                          {auditAnalysis.mode === 'benchmark' && (
+                            <Line
+                              type="monotone"
+                              dataKey="curvaStoricaPct"
+                              name={t.secD.seriesPast}
+                              stroke="#64748B"
+                              strokeWidth={2}
+                              strokeDasharray="5 3"
+                              dot={{r: 3, fill: '#64748B'}}
+                            />
+                          )}
+                        </ComposedChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
+
+                {/* Comparative Size Grid Table */}
+                <div className="border border-border bg-card p-5 overflow-x-auto">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-border">
+                    <div>
+                      <h2 className="font-display text-2xl text-[#1B2A4A]">
+                        {t.secD.gridTitle(filteredAuditRows.length)}
+                      </h2>
+                      <p className="text-xs text-muted-foreground">
+                        {t.secD.gridSub}
+                      </p>
+                    </div>
+                  </div>
+
+                  <table className="mt-3 w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-border text-left text-muted-foreground">
+                        <th className="py-2 pr-2 font-medium">
+                          {t.secD.colStore}
+                        </th>
+                        <th className="py-2 px-2 font-medium">
+                          {t.secD.colCategory}
+                        </th>
+                        <th className="py-2 px-2 font-medium">
+                          {t.secD.colScale}
+                        </th>
+                        <th className="py-2 px-2 font-medium">
+                          {t.secD.colSizeShort}
+                        </th>
+                        <th className="py-2 px-2 text-right font-medium">
+                          {t.secD.colSellIn}
+                        </th>
+                        <th className="py-2 px-2 text-right font-medium">
+                          {t.secD.colSellOut}
+                        </th>
+                        <th className="py-2 px-2 text-right font-medium">
+                          {t.secD.colHistPct}
+                        </th>
+                        <th className="py-2 px-2 text-right font-medium">
+                          {t.secD.colConsPct}
+                        </th>
+                        <th className="py-2 px-2 font-medium">
+                          {t.secD.colBuyerAction}
+                        </th>
+                        <th className="py-2 px-2 text-right font-medium">
+                          {t.secD.colOrdQty}
+                        </th>
+                        <th className="py-2 px-2 text-right font-medium">
+                          {t.secD.colOrdShare}
+                        </th>
+                        <th className="py-2 px-2 text-right font-medium">
+                          {t.secD.colDeltaPzPp}
+                        </th>
+                        <th className="py-2 pl-2 font-medium">
+                          {t.secD.colAuditStatus}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredAuditRows.slice(0, 160).map((r) => {
+                        const badgeCls =
+                          r.status === 'allineato'
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                            : r.status === 'sovra_ordinato'
+                              ? 'border-red-300 bg-red-50 text-red-900'
+                              : 'border-amber-300 bg-amber-50 text-amber-900';
+                        return (
+                          <tr
+                            key={r.id}
+                            className={cn(
+                              'border-b border-border/60 last:border-0',
+                              r.conflictType !== 'none'
+                                ? 'bg-red-50/45 hover:bg-red-50/75'
+                                : 'hover:bg-secondary/30',
+                            )}
+                          >
+                            <td className="py-2 pr-2">
+                              <p className="font-medium text-foreground">
+                                {r.nomePuntoVendita}
+                              </p>
+                              <p className="text-[10px] text-muted-foreground">
+                                {r.codiceNegozio}
+                              </p>
+                            </td>
+                            <td className="py-2 px-2 whitespace-nowrap">
+                              {r.categoriaMerceologica}
+                            </td>
+                            <td className="py-2 px-2 text-[11px] text-muted-foreground whitespace-nowrap">
+                              {r.scalaTaglie}
+                            </td>
+                            <td className="py-2 px-2 font-semibold text-[#1B2A4A] tabular-nums">
+                              {r.taglia}
+                            </td>
+                            <td className="py-2 px-2 text-right tabular-nums">
+                              {r.hasHistoricalRow
+                                ? r.sellInStorico.toLocaleString(numLocale)
+                                : '—'}
+                            </td>
+                            <td className="py-2 px-2 text-right tabular-nums">
+                              {r.sellOutPct !== null
+                                ? `${r.sellOutPct.toFixed(1)}%`
+                                : r.hasHistoricalRow
+                                  ? 'ND'
+                                  : '—'}
+                            </td>
+                            <td className="py-2 px-2 text-right text-muted-foreground tabular-nums">
+                              {r.curvaStoricaPct.toFixed(1)}%
+                            </td>
+                            <td className="py-2 px-2 text-right font-semibold text-[#9E7C38] tabular-nums">
+                              {r.curvaConsigliataPct.toFixed(1)}%
+                            </td>
+                            <td className="py-2 px-2">
+                              <span
+                                className={cn(
+                                  'text-[11px]',
+                                  r.azioneBuyer
+                                    .toLowerCase()
+                                    .startsWith('tagliare')
+                                    ? 'text-[#B91C1C]'
+                                    : r.azioneBuyer
+                                          .toLowerCase()
+                                          .startsWith('aumentare')
+                                      ? 'text-emerald-800 font-medium'
+                                      : 'text-muted-foreground',
+                                )}
+                              >
+                                {r.azioneBuyer}
+                              </span>
+                            </td>
+                            <td className="py-2 px-2 text-right font-semibold text-[#1B2A4A] tabular-nums">
+                              {r.quantitaOrdineCaricato.toLocaleString(
+                                numLocale,
+                              )}
+                            </td>
+                            <td className="py-2 px-2 text-right tabular-nums">
+                              {r.quotaOrdinePct.toFixed(1)}%
+                            </td>
+                            <td
+                              className={cn(
+                                'py-2 px-2 text-right font-medium tabular-nums whitespace-nowrap',
+                                r.status === 'sovra_ordinato'
+                                  ? 'text-[#B91C1C]'
+                                  : r.status === 'sotto_ordinato'
+                                    ? 'text-amber-800'
+                                    : 'text-emerald-800',
+                              )}
+                            >
+                              {r.deltaPezzi > 0 ? '+' : ''}
+                              {r.deltaPezzi} {pcsUnit} (
+                              {r.scostamentoConsigliataPp > 0 ? '+' : ''}
+                              {r.scostamentoConsigliataPp.toFixed(1)} pp)
+                            </td>
+                            <td className="py-2 pl-2">
+                              <span
+                                className={cn(
+                                  'inline-block border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap',
+                                  badgeCls,
+                                )}
+                              >
+                                {r.suggestedAction}
+                              </span>
+                              {r.conflictReason && (
+                                <p className="mt-1 text-[10px] font-medium text-[#B91C1C]">
+                                  {r.conflictReason}
+                                </p>
+                              )}
+                              {r.anomalyReason && (
+                                <p className="mt-0.5 text-[10px] text-amber-800">
+                                  {r.anomalyReason}
+                                </p>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {filteredAuditRows.length > 160 && (
+                    <p className="mt-3 text-center text-xs text-muted-foreground">
+                      {t.secD.limitNotice(filteredAuditRows.length)}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Print-only Executive Companion Summary so Stampa prints complete diagnosis */}
+        <section className="hidden print:block mt-8 border-t border-border pt-6 space-y-4">
+          <h2 className="font-display text-xl text-[#1B2A4A]">
+            {t.printTitle(marketLabel)}
+          </h2>
+          <p className="text-xs">
+            {t.printSummary(
+              sizeAnalysis.centralBandActualPct.toFixed(1),
+              sizeAnalysis.coreSizeActualPct.toFixed(1),
+              sizeAnalysis.coreSizeBenchmarkPct.toFixed(1),
+              colorAnalysis.carryOverPct.toFixed(1),
+              colorAnalysis.fashionPct.toFixed(1),
+              depthAnalysis.highRiskCount,
+              depthAnalysis.totalSkus,
+              cutPercent,
+              formatEuro(whatIf.freedBudget),
+            )}
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}

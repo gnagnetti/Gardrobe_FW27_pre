@@ -1,7 +1,11 @@
 import {useState} from 'react';
 import {toast} from 'sonner';
 import {compareLooksForDisplay} from '../lib/analysis';
-import {exportGarderobeExcel, exportGarderobePdf} from '../lib/exporters';
+import {
+  exportGarderobeExcel,
+  exportGarderobePdf,
+  sanitizeFilenameSlug,
+} from '../lib/exporters';
 import {sanitizeImageUrl} from '../lib/parsers';
 import type {
   GarderobeAnalysis,
@@ -243,7 +247,7 @@ export function GarderobeDetailModal({
                 toast.info('Generating Excel with photos…');
                 exportGarderobeExcel(
                   sortedLooks,
-                  `garderobe-${garderobe.gr}.xlsx`,
+                  `garderobe-${sanitizeFilenameSlug(garderobe.gr)}.xlsx`,
                 ).catch((err) => {
                   console.error(err);
                   toast.error('Could not generate Excel.');

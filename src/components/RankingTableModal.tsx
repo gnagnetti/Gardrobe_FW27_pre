@@ -1,5 +1,9 @@
 import {toast} from 'sonner';
-import {exportTableExcel, exportTablePdf} from '../lib/exporters';
+import {
+  exportTableExcel,
+  exportTablePdf,
+  sanitizeFilenameSlug,
+} from '../lib/exporters';
 import type {ReportTableData} from '../types/garderobe';
 import {
   Button,
@@ -57,7 +61,7 @@ export function RankingTableModal({
                 table.title.slice(0, 28),
                 table.columns,
                 table.rows,
-                `${table.title.toLowerCase().replace(/\s+/g, '-')}.xlsx`,
+                `${sanitizeFilenameSlug(table.title)}.xlsx`,
               ).catch((err) => {
                 console.error(err);
                 toast.error('Could not generate Excel.');

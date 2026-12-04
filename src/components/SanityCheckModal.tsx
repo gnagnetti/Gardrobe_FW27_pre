@@ -133,7 +133,7 @@ export function SanityCheckModal({
               label="Units matched to collection index"
               a={report.parsedUnits.toLocaleString('it-IT')}
               b={report.matchedUnits.toLocaleString('it-IT')}
-              ok={report.unmatchedUnits === 0}
+              ok={Math.abs(report.unmatchedUnits) < 0.001}
             />
             <CheckRow
               label="Russia & CIS + ROW = total (units & value)"
@@ -142,7 +142,7 @@ export function SanityCheckModal({
               ok={report.areaSumMatchesTotal}
             />
 
-            {report.unmatchedUnits === 0 && report.unmatchedItems.length === 0 ? (
+            {Math.abs(report.unmatchedUnits) < 0.001 && report.unmatchedItems.length === 0 ? (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-success">
                   All ordered units matched the collection reference index.

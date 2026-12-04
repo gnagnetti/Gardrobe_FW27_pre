@@ -1,0 +1,323 @@
+﻿Codice_Negozio;Nome_Punto_Vendita;Categoria_Merceologica;Scala_Taglie;Taglia;Sell_In_Pz;Venduto_01_12_Pz;Giacenza_Attuale_Pz;Sell_Out_Pct;Media_Categoria_Sell_Out_Pct;Curva_Attuale_Pct;Nuova_Curva_Consigliata_Pct;Delta_Pct;Azione_Buyer;Ordine_Simulato_Pz
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Alfanumerica (XS-XL);XS;2;0;2;0;55,1;0,2;0,4;0,1;Tagliare (-100%);2
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Alfanumerica (XS-XL);S;251;139;112;55,4;55,1;26,8;27,1;0,2;Confermare;135
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Alfanumerica (XS-XL);M;314;197;117;62,7;55,1;33,6;38,3;4,8;Confermare;192
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Alfanumerica (XS-XL);L;277;140;137;50,5;55,1;29,6;27,3;-2,4;Confermare;136
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Alfanumerica (XS-XL);XL;91;39;52;42,9;55,1;9,7;7;-2,7;Tagliare (-2,7%);35
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Numerica (38-50);40;3;1;2;33,3;40;30;19,9;-10,1;Tagliare (-10,1%);99
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Numerica (38-50);42;3;0;3;0;40;30;5,2;-24,8;Tagliare (-24,8%);26
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Numerica (38-50);44;3;1;2;33,3;40;30;19,9;-10,1;Tagliare (-10,1%);99
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Numerica (38-50);46;1;2;0;200;40;10;55,1;45,1;Verifica Stock (+1 trasf.);276
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Maglieria;Taglia Unica (U);U;24;19;5;79,2;79,2;100;100;0;Confermare;500
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Alfanumerica (XS-XL);XS;4;2;2;50;48,2;0,7;0,7;0;Confermare;3
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Alfanumerica (XS-XL);S;159;100;59;62,9;48,2;26;35,9;10;Confermare;180
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Alfanumerica (XS-XL);M;205;94;111;45,9;48,2;33,5;32,2;-1,3;Confermare;161
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Alfanumerica (XS-XL);L;184;82;102;44,6;48,2;30,1;26,5;-3,6;Tagliare (-3,6%);132
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Alfanumerica (XS-XL);XL;60;17;43;28,3;48,2;9,8;4,7;-5,1;Tagliare (-5,1%);24
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Numerica (38-50);40;42;22;20;52,4;51,8;18,4;18,8;0,4;Confermare;94
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Numerica (38-50);42;52;27;25;51,9;51,8;22,8;23,1;0,3;Confermare;115
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Numerica (38-50);44;60;27;33;45;51,8;26,3;21,9;-4,4;Tagliare (-4,4%);110
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Numerica (38-50);46;47;27;20;57,4;51,8;20,6;23,1;2,4;Confermare;115
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Numerica (38-50);48;26;15;11;57,7;51,8;11,4;12,8;1,4;Confermare;64
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Numerica (38-50);50;1;0;1;0;51,8;0,4;0,4;-0,1;Tagliare (-100%);2
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Capispalla;Taglia Unica (U);U;21;9;12;42,9;42,9;100;100;0;Confermare;500
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Alfanumerica (XS-XL);XS;9;2;7;22,2;32,2;2,9;1,9;-1;Tagliare (-1,0%);10
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Alfanumerica (XS-XL);S;89;29;60;32,6;32,2;28,3;28,7;0,4;Tagliare (-38%);144
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Alfanumerica (XS-XL);M;108;40;68;37;32,2;34,4;40,3;5,9;Tagliare (-30%);201
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Alfanumerica (XS-XL);L;92;26;66;28,3;32,2;29,3;25,3;-4;Tagliare (-4,0%);126
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Alfanumerica (XS-XL);XL;16;4;12;25;32,2;5,1;3,8;-1,3;Tagliare (-1,3%);19
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Numerica (38-50);40;26;14;12;53,8;35,8;17,6;31,3;13,8;Aumentare (+13,8%);157
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Numerica (38-50);42;33;13;20;39,4;35,8;22,3;23,5;1,2;Tagliare (-26%);117
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Numerica (38-50);44;36;10;26;27,8;35,8;24,3;17,3;-7,1;Tagliare (-7,1%);86
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Numerica (38-50);46;32;9;23;28,1;35,8;21,6;15,6;-6,1;Tagliare (-6,1%);78
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Abiti/Cerimonia;Numerica (38-50);48;21;7;14;33,3;35,8;14,2;12,4;-1,8;Tagliare (-1,8%);62
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Alfanumerica (XS-XL);XS;10;3;7;30;70,2;4,6;1,6;-3;Tagliare (-3,0%);8
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Alfanumerica (XS-XL);S;62;37;25;59,7;70,2;28,4;23,6;-4,9;Confermare;118
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Alfanumerica (XS-XL);M;72;55;17;76,4;70,2;33;35;2;Confermare;175
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Alfanumerica (XS-XL);L;49;41;8;83,7;70,2;22,5;29;6,5;Aumentare (+6,5%);145
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Alfanumerica (XS-XL);XL;25;17;8;68;70,2;11,5;10,8;-0,6;Confermare;54
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Numerica (38-50);38;9;10;0;111,1;54;1,5;3,5;2,1;Verifica Stock (+1 trasf.);18
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Numerica (38-50);40;102;42;60;41,2;54;16,8;11,6;-5,2;Tagliare (-5,2%);58
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Numerica (38-50);42;141;69;72;48,9;54;23,3;21,3;-2;Confermare;106
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Numerica (38-50);44;153;90;63;58,8;54;25,2;27,8;2,5;Confermare;139
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Numerica (38-50);46;125;76;49;60,8;54;20,6;23,4;2,8;Confermare;117
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Numerica (38-50);48;72;38;34;52,8;54;11,9;11,7;-0,2;Confermare;59
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Numerica (38-50);50;4;2;2;50;54;0,7;0,6;0;Confermare;3
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Pantaloni/Gonne;Taglia Unica (U);U;8;7;1;87,5;87,5;100;100;0;Aumentare (+1% quota);500
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Calzature;Calzature (35-41);37;4;3;1;75;43,5;17,4;30;12,6;Aumentare (+12,6%);150
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Calzature;Calzature (35-41);38;7;3;4;42,9;43,5;30,4;26,3;-4,2;Tagliare (-4,2%);131
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Calzature;Calzature (35-41);39;7;4;3;57,1;43,5;30,4;40;9,6;Confermare;200
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Calzature;Calzature (35-41);40;5;0;5;0;43,5;21,7;3,7;-18;Tagliare (-18,0%);19
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Accessori/Taglia Unica;Alfanumerica (XS-XL);S;40;24;16;60;52,5;50;58,4;8,4;Confermare;292
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Accessori/Taglia Unica;Alfanumerica (XS-XL);M;40;18;22;45;52,5;50;41,6;-8,4;Tagliare (-8,4%);208
+Ms-Gm-Ls;Luisa Spagnoli ГУМ;Accessori/Taglia Unica;Taglia Unica (U);U;783;335;448;42,8;42,8;100;100;0;Confermare;500
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Maglieria;Alfanumerica (XS-XL);S;70;9;61;12,9;28,5;22,7;9,4;-13,3;Tagliare (-13,3%);47
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Maglieria;Alfanumerica (XS-XL);M;111;34;77;30,6;28,5;35,9;38,1;2,1;Tagliare (-42%);190
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Maglieria;Alfanumerica (XS-XL);L;98;32;66;32,7;28,5;31,7;36,1;4,4;Tagliare (-38%);181
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Maglieria;Alfanumerica (XS-XL);XL;30;13;17;43,3;28,5;9,7;16,5;6,7;Confermare;82
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Maglieria;Numerica (38-50);40;1;1;0;100;16,7;16,7;88,5;71,8;Aumentare (+71,8%);442
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Maglieria;Numerica (38-50);42;1;0;1;0;16,7;16,7;2,3;-14,4;Tagliare (-14,4%);12
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Maglieria;Numerica (38-50);44;2;0;2;0;16,7;33,3;4,6;-28,7;Tagliare (-28,7%);23
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Maglieria;Numerica (38-50);46;2;0;2;0;16,7;33,3;4,6;-28,7;Tagliare (-28,7%);23
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Maglieria;Taglia Unica (U);U;7;3;4;42,9;42,9;100;100;0;Confermare;500
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Alfanumerica (XS-XL);XS;1;0;1;0;30,4;0,6;0,4;-0,1;Tagliare (-100%);2
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Alfanumerica (XS-XL);S;46;14;32;30,4;30,4;25,4;25,1;-0,3;Tagliare (-43%);126
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Alfanumerica (XS-XL);M;68;22;46;32,4;30,4;37,6;39,8;2,2;Tagliare (-39%);199
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Alfanumerica (XS-XL);L;54;14;40;25,9;30,4;29,8;24,7;-5,1;Tagliare (-5,1%);123
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Alfanumerica (XS-XL);XL;12;5;7;41,7;30,4;6,6;9,9;3,3;Confermare;50
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Numerica (38-50);40;4;1;3;25;24;8;7,7;-0,3;Tagliare (-53%);39
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Numerica (38-50);42;11;1;10;9,1;24;22;7,2;-14,8;Tagliare (-14,8%);36
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Numerica (38-50);44;16;5;11;31,3;24;32;39,7;7,7;Tagliare (-41%);199
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Numerica (38-50);46;14;2;12;14,3;24;28;14,8;-13,2;Tagliare (-13,2%);74
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Numerica (38-50);48;5;3;2;60;24;10;30,5;20,5;Aumentare (+20,5%);152
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Capispalla;Taglia Unica (U);U;2;3;0;150;150;100;100;0;Verifica Stock (+1 trasf.);500
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Abiti/Cerimonia;Alfanumerica (XS-XL);S;17;4;13;23,5;31,9;24,6;17,5;-7,1;Tagliare (-7,1%);88
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Abiti/Cerimonia;Alfanumerica (XS-XL);M;26;9;17;34,6;31,9;37,7;41,2;3,6;Tagliare (-35%);206
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Abiti/Cerimonia;Alfanumerica (XS-XL);L;23;8;15;34,8;31,9;33,3;36,7;3,3;Tagliare (-34%);183
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Abiti/Cerimonia;Alfanumerica (XS-XL);XL;3;1;2;33,3;31,9;4,3;4,6;0,2;Tagliare (-37%);23
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Abiti/Cerimonia;Numerica (38-50);40;4;1;3;25;19,6;8,7;11,3;2,6;Tagliare (-53%);56
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Abiti/Cerimonia;Numerica (38-50);42;12;2;10;16,7;19,6;26,1;21,8;-4,3;Tagliare (-4,3%);109
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Abiti/Cerimonia;Numerica (38-50);44;13;2;11;15,4;19,6;28,3;21,7;-6,6;Tagliare (-6,6%);108
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Abiti/Cerimonia;Numerica (38-50);46;11;2;9;18,2;19,6;23,9;21,9;-2;Tagliare (-2,0%);110
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Abiti/Cerimonia;Numerica (38-50);48;6;2;4;33,3;19,6;13;23,3;10,3;Tagliare (-37%);117
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Alfanumerica (XS-XL);XS;4;0;4;0;36,7;6,7;1,3;-5,4;Tagliare (-5,4%);7
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Alfanumerica (XS-XL);S;11;3;8;27,3;36,7;18,3;12;-6,3;Tagliare (-6,3%);60
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Alfanumerica (XS-XL);M;19;9;10;47,4;36,7;31,7;44,7;13;Confermare;223
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Alfanumerica (XS-XL);L;18;7;11;38,9;36,7;30;29,4;-0,6;Tagliare (-0,6%);147
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Alfanumerica (XS-XL);XL;8;3;5;37,5;36,7;13,3;12,5;-0,8;Tagliare (-0,8%);63
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Numerica (38-50);40;20;7;13;35;40,9;10,8;8,4;-2,4;Tagliare (-2,4%);42
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Numerica (38-50);42;42;15;27;35,7;40,9;22,6;18;-4,6;Tagliare (-4,6%);90
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Numerica (38-50);44;51;26;25;51;40,9;27,4;37,3;9,9;Confermare;187
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Numerica (38-50);46;48;15;33;31,3;40,9;25,8;17,7;-8,1;Tagliare (-8,1%);88
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Pantaloni/Gonne;Numerica (38-50);48;25;13;12;52;40,9;13,4;18,7;5,2;Confermare;93
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Calzature;Calzature (35-41);37;4;0;4;0;33,3;22,2;3,7;-18,5;Tagliare (-18,5%);19
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Calzature;Calzature (35-41);38;5;1;4;20;33,3;27,8;12,2;-15,5;Tagliare (-15,5%);61
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Calzature;Calzature (35-41);39;5;1;4;20;33,3;27,8;12,2;-15,5;Tagliare (-15,5%);61
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Calzature;Calzature (35-41);40;4;4;0;100;33,3;22,2;71,8;49,5;Aumentare (+49,5%);359
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Accessori/Taglia Unica;Alfanumerica (XS-XL);S;11;5;6;45,5;56,5;47,8;38,5;-9,4;Confermare;192
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Accessori/Taglia Unica;Alfanumerica (XS-XL);M;12;8;4;66,7;56,5;52,2;61,5;9,4;Confermare;308
+Ms-Me-Ls;Luisa Spagnoli Мега Теплый Стан;Accessori/Taglia Unica;Taglia Unica (U);U;231;151;80;65,4;65,4;100;100;0;Confermare;500
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Alfanumerica (XS-XL);XS;1;0;1;0;26,8;0,2;0,4;0,2;Tagliare (-100%);2
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Alfanumerica (XS-XL);S;132;63;69;47,7;26,8;23,2;48,1;24,9;Aumentare (+24,9%);241
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Alfanumerica (XS-XL);M;199;40;159;20,1;26,8;34,9;22,8;-12,1;Tagliare (-12,1%);114
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Alfanumerica (XS-XL);L;183;42;141;23;26,8;32,1;24,2;-7,9;Tagliare (-7,9%);121
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Alfanumerica (XS-XL);XL;55;8;47;14,5;26,8;9,6;4,5;-5,2;Tagliare (-5,2%);22
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Numerica (38-50);40;2;1;1;50;33,3;22,2;28,8;6,5;Aumentare (+6,5%);144
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Numerica (38-50);42;2;2;0;100;33,3;22,2;63;40,8;Aumentare (+40,8%);315
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Numerica (38-50);44;3;0;3;0;33,3;33,3;4,9;-28,4;Tagliare (-28,4%);25
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Numerica (38-50);46;2;0;2;0;33,3;22,2;3,3;-18,9;Tagliare (-18,9%);16
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Maglieria;Taglia Unica (U);U;12;6;6;50;50;100;100;0;Confermare;500
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Alfanumerica (XS-XL);XS;3;1;2;33,3;25,8;0,7;1;0,2;Tagliare (-37%);5
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Alfanumerica (XS-XL);S;103;30;73;29,1;25,8;24,6;28,1;3,5;Tagliare (-45%);140
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Alfanumerica (XS-XL);M;147;43;104;29,3;25,8;35,1;40,3;5,2;Tagliare (-45%);201
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Alfanumerica (XS-XL);L;131;28;103;21,4;25,8;31,3;25,4;-5,9;Tagliare (-5,9%);127
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Alfanumerica (XS-XL);XL;35;6;29;17,1;25,8;8,4;5,3;-3;Tagliare (-3,0%);27
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Numerica (38-50);40;20;11;9;55;42,5;16,7;23,2;6,5;Confermare;116
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Numerica (38-50);42;27;7;20;25,9;42,5;22,5;11,3;-11,2;Tagliare (-11,2%);57
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Numerica (38-50);44;32;16;16;50;42,5;26,7;32,1;5,4;Confermare;160
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Numerica (38-50);46;26;14;12;53,8;42,5;21,7;28,1;6,4;Confermare;140
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Numerica (38-50);48;14;2;12;14,3;42,5;11,7;3,1;-8,6;Tagliare (-8,6%);15
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Numerica (38-50);50;1;1;0;100;42,5;0,8;2,3;1,5;Aumentare (+1,5%);12
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Capispalla;Taglia Unica (U);U;5;2;3;40;40;100;100;0;Tagliare (-24%);500
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Alfanumerica (XS-XL);XS;4;2;2;50;25;2,4;5,6;3,1;Aumentare (+3,1%);28
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Alfanumerica (XS-XL);S;42;19;23;45,2;25;25,6;53,1;27,5;Aumentare (+27,5%);265
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Alfanumerica (XS-XL);M;61;9;52;14,8;25;37,2;18,4;-18,8;Tagliare (-18,8%);92
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Alfanumerica (XS-XL);L;50;9;41;18;25;30,5;18,6;-11,9;Tagliare (-11,9%);93
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Alfanumerica (XS-XL);XL;7;2;5;28,6;25;4,3;4,3;0,1;Tagliare (-46%);22
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Numerica (38-50);40;13;5;8;38,5;30,9;13,8;16;2,2;Tagliare (-27%);80
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Numerica (38-50);42;22;11;11;50;30,9;23,4;43,8;20,4;Aumentare (+20,4%);219
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Numerica (38-50);44;27;5;22;18,5;30,9;28,7;14,8;-13,9;Tagliare (-13,9%);74
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Numerica (38-50);46;20;7;13;35;30,9;21,3;22,1;0,9;Tagliare (-34%);111
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Numerica (38-50);48;11;1;10;9,1;30,9;11,7;2,8;-8,9;Tagliare (-8,9%);14
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Abiti/Cerimonia;Numerica (38-50);50;1;0;1;0;30,9;1,1;0,4;-0,7;Tagliare (-0,7%);2
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Alfanumerica (XS-XL);XS;6;2;4;33,3;32,4;5,7;5,9;0,2;Tagliare (-37%);29
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Alfanumerica (XS-XL);S;26;10;16;38,5;32,4;24,8;29,9;5,2;Tagliare (-27%);150
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Alfanumerica (XS-XL);M;34;13;21;38,2;32,4;32,4;38,9;6,5;Tagliare (-28%);194
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Alfanumerica (XS-XL);L;28;7;21;25;32,4;26,7;19,9;-6,8;Tagliare (-6,8%);99
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Alfanumerica (XS-XL);XL;11;2;9;18,2;32,4;10,5;5,5;-5;Tagliare (-5,0%);28
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Numerica (38-50);38;5;1;4;20;43;1,5;0,6;-0,9;Tagliare (-0,9%);3
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Numerica (38-50);40;51;32;19;62,7;43;15,2;24,6;9,4;Aumentare (+9,4%);123
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Numerica (38-50);42;78;34;44;43,6;43;23,3;23,2;-0,1;Confermare;116
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Numerica (38-50);44;89;30;59;33,7;43;26,6;18,2;-8,3;Tagliare (-8,3%);91
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Numerica (38-50);46;73;37;36;50,7;43;21,8;27,1;5,3;Confermare;136
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Numerica (38-50);48;37;8;29;21,6;43;11;4,6;-6,4;Tagliare (-6,4%);23
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Pantaloni/Gonne;Numerica (38-50);50;2;2;0;100;43;0,6;1,7;1,1;Aumentare (+1,1%);8
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Calzature;Calzature (35-41);37;4;0;4;0;11,1;22,2;4,5;-17,7;Tagliare (-17,7%);23
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Calzature;Calzature (35-41);38;5;0;5;0;11,1;27,8;5,7;-22,1;Tagliare (-22,1%);28
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Calzature;Calzature (35-41);39;5;1;4;20;11,1;27,8;44,4;16,7;Tagliare (-62%);222
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Calzature;Calzature (35-41);40;4;1;3;25;11,1;22,2;45,4;23,1;Tagliare (-53%);227
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Accessori/Taglia Unica;Alfanumerica (XS-XL);S;17;9;8;52,9;50;50;52,9;2,9;Confermare;265
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Accessori/Taglia Unica;Alfanumerica (XS-XL);M;17;8;9;47,1;50;50;47,1;-2,9;Confermare;235
+Ms-Mt-Ls;Luisa Spagnoli Метрополис;Accessori/Taglia Unica;Taglia Unica (U);U;376;97;279;25,8;25,8;100;100;0;Tagliare (-51%);500
+Ms-Vs-Ls;2й этаж Весна;Maglieria;Alfanumerica (XS-XL);S;48;31;17;64,6;46,3;29,3;43,7;14,4;Aumentare (+14,4%);218
+Ms-Vs-Ls;2й этаж Весна;Maglieria;Alfanumerica (XS-XL);M;60;28;32;46,7;46,3;36,6;37,6;1;Confermare;188
+Ms-Vs-Ls;2й этаж Весна;Maglieria;Alfanumerica (XS-XL);L;43;14;29;32,6;46,3;26,2;15,5;-10,7;Tagliare (-10,7%);78
+Ms-Vs-Ls;2й этаж Весна;Maglieria;Alfanumerica (XS-XL);XL;13;3;10;23,1;46,3;7,9;3,2;-4,7;Tagliare (-4,7%);16
+Ms-Vs-Ls;2й этаж Весна;Maglieria;Numerica (38-50);40;1;0;1;0;0;16,7;16,7;0;Tagliare (-100%);83
+Ms-Vs-Ls;2й этаж Весна;Maglieria;Numerica (38-50);42;2;0;2;0;0;33,3;33,3;0;Tagliare (-100%);167
+Ms-Vs-Ls;2й этаж Весна;Maglieria;Numerica (38-50);44;2;0;2;0;0;33,3;33,3;0;Tagliare (-100%);167
+Ms-Vs-Ls;2й этаж Весна;Maglieria;Numerica (38-50);46;1;0;1;0;0;16,7;16,7;0;Tagliare (-100%);83
+Ms-Vs-Ls;2й этаж Весна;Maglieria;Taglia Unica (U);U;13;0;13;0;0;100;100;0;Tagliare (-100%);500
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Alfanumerica (XS-XL);XS;1;0;1;0;30,1;0,9;0,4;-0,5;Tagliare (-100%);2
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Alfanumerica (XS-XL);S;33;11;22;33,3;30,1;29,2;31,2;2;Tagliare (-37%);156
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Alfanumerica (XS-XL);M;39;7;32;17,9;30,1;34,5;18,7;-15,8;Tagliare (-15,8%);93
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Alfanumerica (XS-XL);L;30;13;17;43,3;30,1;26,5;41,3;14,7;Confermare;207
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Alfanumerica (XS-XL);XL;10;3;7;30;30,1;8,8;8,4;-0,4;Tagliare (-43%);42
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Numerica (38-50);40;13;9;4;69,2;46,2;20;32,6;12,6;Aumentare (+12,6%);163
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Numerica (38-50);42;19;9;10;47,4;46,2;29,2;31;1,8;Confermare;155
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Numerica (38-50);44;18;6;12;33,3;46,2;27,7;17,1;-10,6;Tagliare (-10,6%);86
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Numerica (38-50);46;11;3;8;27,3;46,2;16,9;8,4;-8,6;Tagliare (-8,6%);42
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Numerica (38-50);48;4;3;1;75;46,2;6,2;10,9;4,7;Aumentare (+4,7%);54
+Ms-Vs-Ls;2й этаж Весна;Capispalla;Taglia Unica (U);U;2;0;2;0;0;100;100;0;Tagliare (-100%);500
+Ms-Vs-Ls;2й этаж Весна;Abiti/Cerimonia;Alfanumerica (XS-XL);S;19;7;12;36,8;32,8;32,8;33,5;0,8;Tagliare (-30%);168
+Ms-Vs-Ls;2й этаж Весна;Abiti/Cerimonia;Alfanumerica (XS-XL);M;21;4;17;19;32,8;36,2;17,8;-18,4;Tagliare (-18,4%);89
+Ms-Vs-Ls;2й этаж Весна;Abiti/Cerimonia;Alfanumerica (XS-XL);L;16;8;8;50;32,8;27,6;47,9;20,3;Aumentare (+20,3%);240
+Ms-Vs-Ls;2й этаж Весна;Abiti/Cerimonia;Alfanumerica (XS-XL);XL;2;0;2;0;32,8;3,4;0,7;-2,8;Tagliare (-2,8%);3
+Ms-Vs-Ls;2й этаж Весна;Abiti/Cerimonia;Numerica (38-50);40;18;5;13;27,8;31,3;28,1;22,4;-5,7;Tagliare (-5,7%);112
+Ms-Vs-Ls;2й этаж Весна;Abiti/Cerimonia;Numerica (38-50);42;19;5;14;26,3;31,3;29,7;22,3;-7,4;Tagliare (-7,4%);111
+Ms-Vs-Ls;2й этаж Весна;Abiti/Cerimonia;Numerica (38-50);44;14;7;7;50;31,3;21,9;40,7;18,8;Aumentare (+18,8%);204
+Ms-Vs-Ls;2й этаж Весна;Abiti/Cerimonia;Numerica (38-50);46;10;3;7;30;31,3;15,6;13,6;-2;Tagliare (-2,0%);68
+Ms-Vs-Ls;2й этаж Весна;Abiti/Cerimonia;Numerica (38-50);48;3;0;3;0;31,3;4,7;0,9;-3,8;Tagliare (-3,8%);5
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Alfanumerica (XS-XL);XS;3;2;1;66,7;46,9;3,7;5,8;2,1;Aumentare (+2,1%);29
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Alfanumerica (XS-XL);S;24;8;16;33,3;46,9;29,6;18,2;-11,4;Tagliare (-11,4%);91
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Alfanumerica (XS-XL);M;28;9;19;32,1;46,9;34,6;20,4;-14,2;Tagliare (-14,2%);102
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Alfanumerica (XS-XL);L;20;14;6;70;46,9;24,7;40,4;15,7;Aumentare (+15,7%);202
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Alfanumerica (XS-XL);XL;6;5;1;83,3;46,9;7,4;15,2;7,8;Aumentare (+7,8%);76
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Numerica (38-50);38;2;2;0;100;41,1;1,8;5,2;3,4;Aumentare (+3,4%);26
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Numerica (38-50);40;24;14;10;58,3;41,1;21,4;33,2;11,8;Aumentare (+11,8%);166
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Numerica (38-50);42;31;15;16;48,4;41,1;27,7;33,9;6,2;Confermare;170
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Numerica (38-50);44;29;9;20;31;41,1;25,9;16,7;-9,2;Tagliare (-9,2%);84
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Numerica (38-50);46;21;4;17;19;41,1;18,8;7,1;-11,7;Tagliare (-11,7%);35
+Ms-Vs-Ls;2й этаж Весна;Pantaloni/Gonne;Numerica (38-50);48;5;2;3;40;41,1;4,5;3,8;-0,6;Tagliare (-0,6%);19
+Ms-Vs-Ls;2й этаж Весна;Calzature;Calzature (35-41);37;2;1;1;50;8,3;16,7;87,5;70,8;Aumentare (+70,8%);438
+Ms-Vs-Ls;2й этаж Весна;Calzature;Calzature (35-41);38;4;0;4;0;8,3;33,3;5;-28,3;Tagliare (-28,3%);25
+Ms-Vs-Ls;2й этаж Весна;Calzature;Calzature (35-41);39;4;0;4;0;8,3;33,3;5;-28,3;Tagliare (-28,3%);25
+Ms-Vs-Ls;2й этаж Весна;Calzature;Calzature (35-41);40;2;0;2;0;8,3;16,7;2,5;-14,2;Tagliare (-14,2%);12
+Ms-Vs-Ls;2й этаж Весна;Accessori/Taglia Unica;Taglia Unica (U);U;96;38;58;39,6;39,6;100;100;0;Tagliare (-25%);500
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Maglieria;Alfanumerica (XS-XL);S;134;50;84;37,3;38,5;30;28,1;-1,9;Tagliare (-1,9%);140
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Maglieria;Alfanumerica (XS-XL);M;165;69;96;41,8;38,5;36,9;41,7;4,8;Confermare;209
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Maglieria;Alfanumerica (XS-XL);L;118;40;78;33,9;38,5;26,4;22,2;-4,2;Tagliare (-4,2%);111
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Maglieria;Alfanumerica (XS-XL);XL;30;13;17;43,3;38,5;6,7;8;1,3;Confermare;40
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Maglieria;Numerica (38-50);40;3;1;2;33,3;25;37,5;41,1;3,6;Tagliare (-37%);206
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Maglieria;Numerica (38-50);42;3;0;3;0;25;37,5;6,7;-30,8;Tagliare (-30,8%);33
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Maglieria;Numerica (38-50);44;2;1;1;50;25;25;52,2;27,2;Aumentare (+27,2%);261
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Maglieria;Taglia Unica (U);U;11;7;4;63,6;63,6;100;100;0;Confermare;500
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Alfanumerica (XS-XL);XS;3;3;0;100;36,9;0,8;3;2,1;Aumentare (+2,1%);15
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Alfanumerica (XS-XL);S;109;47;62;43,1;36,9;30;37,1;7,1;Confermare;186
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Alfanumerica (XS-XL);M;136;54;82;39,7;36,9;37,5;39,2;1,8;Tagliare (-25%);196
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Alfanumerica (XS-XL);L;98;25;73;25,5;36,9;27;17,2;-9,8;Tagliare (-9,8%);86
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Alfanumerica (XS-XL);XL;17;5;12;29,4;36,9;4,7;3,5;-1,2;Tagliare (-1,2%);17
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Numerica (38-50);40;19;6;13;31,6;59,1;21,6;9;-12,6;Tagliare (-12,6%);45
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Numerica (38-50);42;27;26;1;96,3;59,1;30,7;54,1;23,4;Aumentare (+23,4%);271
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Numerica (38-50);44;25;12;13;48;59,1;28,4;21,9;-6,5;Confermare;109
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Numerica (38-50);46;15;8;7;53,3;59,1;17;14,6;-2,4;Confermare;73
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Numerica (38-50);48;2;0;2;0;59,1;2,3;0,4;-1,9;Tagliare (-1,9%);2
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Capispalla;Taglia Unica (U);U;6;1;5;16,7;16,7;100;100;0;Tagliare (-69%);500
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Alfanumerica (XS-XL);XS;4;1;3;25;28,1;2,6;2,3;-0,3;Tagliare (-53%);12
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Alfanumerica (XS-XL);S;49;17;32;34,7;28,1;32;40,4;8,4;Tagliare (-34%);202
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Alfanumerica (XS-XL);M;57;13;44;22,8;28,1;37,3;29,5;-7,8;Tagliare (-7,8%);147
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Alfanumerica (XS-XL);L;38;10;28;26,3;28,1;24,8;23;-1,8;Tagliare (-1,8%);115
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Alfanumerica (XS-XL);XL;5;2;3;40;28,1;3,3;4,9;1,6;Tagliare (-24%);24
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Numerica (38-50);40;17;5;12;29,4;35,6;23,3;17,6;-5,7;Tagliare (-5,7%);88
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Numerica (38-50);42;26;7;19;26,9;35,6;35,6;24,4;-11,2;Tagliare (-11,2%);122
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Numerica (38-50);44;22;7;15;31,8;35,6;30,1;24,9;-5,2;Tagliare (-5,2%);124
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Numerica (38-50);46;7;4;3;57,1;35,6;9,6;18,1;8,6;Aumentare (+8,6%);91
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Abiti/Cerimonia;Numerica (38-50);48;1;3;0;300;35,6;1,4;14,9;13,5;Verifica Stock (+2 trasf.);75
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Alfanumerica (XS-XL);XS;5;1;4;20;43,3;5,2;2;-3,2;Tagliare (-3,2%);10
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Alfanumerica (XS-XL);S;27;11;16;40,7;43,3;27,8;24,7;-3,2;Tagliare (-3,2%);123
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Alfanumerica (XS-XL);M;30;20;10;66,7;43,3;30,9;52,9;22;Aumentare (+22,0%);264
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Alfanumerica (XS-XL);L;24;7;17;29,2;43,3;24,7;14,4;-10,4;Tagliare (-10,4%);72
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Alfanumerica (XS-XL);XL;11;3;8;27,3;43,3;11,3;6,1;-5,2;Tagliare (-5,2%);31
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Numerica (38-50);38;6;5;1;83,3;50,8;1,9;3,6;1,7;Aumentare (+1,7%);18
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Numerica (38-50);40;70;30;40;42,9;50,8;22,5;17,8;-4,7;Tagliare (-4,7%);89
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Numerica (38-50);42;95;45;50;47,4;50,8;30,5;29,1;-1,4;Confermare;145
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Numerica (38-50);44;85;51;34;60;50,8;27,3;33;5,6;Confermare;165
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Numerica (38-50);46;43;17;26;39,5;50,8;13,8;9,3;-4,5;Tagliare (-4,5%);47
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Pantaloni/Gonne;Numerica (38-50);48;12;10;2;83,3;50,8;3,9;7,2;3,3;Aumentare (+3,3%);36
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Calzature;Calzature (35-41);37;4;1;3;25;22,2;22,2;23,2;1;Tagliare (-53%);116
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Calzature;Calzature (35-41);38;5;1;4;20;22,2;27,8;22,8;-5;Tagliare (-5,0%);114
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Calzature;Calzature (35-41);39;5;2;3;40;22,2;27,8;49,3;21,6;Aumentare (+21,6%);247
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Calzature;Calzature (35-41);40;4;0;4;0;22,2;22,2;4,6;-17,6;Tagliare (-17,6%);23
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Accessori/Taglia Unica;Alfanumerica (XS-XL);S;14;9;5;64,3;67,9;50;47,4;-2,6;Confermare;237
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Accessori/Taglia Unica;Alfanumerica (XS-XL);M;14;10;4;71,4;67,9;50;52,6;2,6;Confermare;263
+Ms-Av-Ls;Luisa Spagnoli АвиаПарк;Accessori/Taglia Unica;Taglia Unica (U);U;268;99;169;36,9;36,9;100;100;0;Tagliare (-30%);500
+Ms-Ib-Be;Интернет-магазин;Maglieria;Alfanumerica (XS-XL);XS;1;0;1;0;23,5;0,3;0,4;0,1;Tagliare (-100%);2
+Ms-Ib-Be;Интернет-магазин;Maglieria;Alfanumerica (XS-XL);S;85;11;74;12,9;23,5;27,7;14,4;-13,3;Tagliare (-13,3%);72
+Ms-Ib-Be;Интернет-магазин;Maglieria;Alfanumerica (XS-XL);M;103;27;76;26,2;23,5;33,6;37,4;3,9;Tagliare (-50%);187
+Ms-Ib-Be;Интернет-магазин;Maglieria;Alfanumerica (XS-XL);L;89;24;65;27;23,5;29;33,4;4,4;Tagliare (-49%);167
+Ms-Ib-Be;Интернет-магазин;Maglieria;Alfanumerica (XS-XL);XL;29;10;19;34,5;23,5;9,4;14,3;4,9;Tagliare (-35%);72
+Ms-Ib-Be;Интернет-магазин;Maglieria;Numerica (38-50);40;1;0;1;0;25;25;3,5;-21,5;Tagliare (-21,5%);18
+Ms-Ib-Be;Интернет-магазин;Maglieria;Numerica (38-50);42;1;1;0;100;25;25;89,5;64,5;Aumentare (+64,5%);447
+Ms-Ib-Be;Интернет-магазин;Maglieria;Numerica (38-50);44;1;0;1;0;25;25;3,5;-21,5;Tagliare (-21,5%);18
+Ms-Ib-Be;Интернет-магазин;Maglieria;Numerica (38-50);46;1;0;1;0;25;25;3,5;-21,5;Tagliare (-21,5%);17
+Ms-Ib-Be;Интернет-магазин;Maglieria;Taglia Unica (U);U;16;0;16;0;0;100;100;0;Tagliare (-100%);500
+Ms-Ib-Be;Интернет-магазин;Capispalla;Alfanumerica (XS-XL);S;37;15;22;40,5;31;23,9;33,1;9,2;Confermare;166
+Ms-Ib-Be;Интернет-магазин;Capispalla;Alfanumerica (XS-XL);M;49;15;34;30,6;31;31,6;30,6;-1;Tagliare (-1,0%);153
+Ms-Ib-Be;Интернет-магазин;Capispalla;Alfanumerica (XS-XL);L;45;14;31;31,1;31;29;28,6;-0,4;Tagliare (-41%);143
+Ms-Ib-Be;Интернет-магазин;Capispalla;Alfanumerica (XS-XL);XL;24;4;20;16,7;31;15,5;7,7;-7,8;Tagliare (-7,8%);38
+Ms-Ib-Be;Интернет-магазин;Capispalla;Numerica (38-50);40;5;2;3;40;35,5;16,1;15,6;-0,5;Tagliare (-24%);78
+Ms-Ib-Be;Интернет-магазин;Capispalla;Numerica (38-50);42;8;1;7;12,5;35,5;25,8;7;-18,8;Tagliare (-18,8%);35
+Ms-Ib-Be;Интернет-магазин;Capispalla;Numerica (38-50);44;8;1;7;12,5;35,5;25,8;7;-18,8;Tagliare (-18,8%);35
+Ms-Ib-Be;Интернет-магазин;Capispalla;Numerica (38-50);46;7;4;3;57,1;35,5;22,6;38,6;16,1;Aumentare (+16,1%);193
+Ms-Ib-Be;Интернет-магазин;Capispalla;Numerica (38-50);48;3;3;0;100;35,5;9,7;31,7;22,1;Aumentare (+22,1%);159
+Ms-Ib-Be;Интернет-магазин;Capispalla;Taglia Unica (U);U;3;1;2;33,3;33,3;100;100;0;Tagliare (-37%);500
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Alfanumerica (XS-XL);XS;6;0;6;0;25;6,8;1,4;-5,4;Tagliare (-5,4%);7
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Alfanumerica (XS-XL);S;25;3;22;12;25;28,4;11,7;-16,7;Tagliare (-16,7%);58
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Alfanumerica (XS-XL);M;28;12;16;42,9;25;31,8;56,8;25;Aumentare (+25,0%);284
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Alfanumerica (XS-XL);L;25;7;18;28;25;28,4;29,2;0,8;Tagliare (-47%);146
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Alfanumerica (XS-XL);XL;4;0;4;0;25;4,5;0,9;-3,6;Tagliare (-3,6%);5
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Numerica (38-50);40;6;2;4;33,3;37,2;14;11,4;-2,5;Tagliare (-2,5%);57
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Numerica (38-50);42;12;4;8;33,3;37,2;27,9;22,9;-5;Tagliare (-5,0%);114
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Numerica (38-50);44;12;3;9;25;37,2;27,9;16,6;-11,3;Tagliare (-11,3%);83
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Numerica (38-50);46;9;6;3;66,7;37,2;20,9;43,5;22,6;Aumentare (+22,6%);218
+Ms-Ib-Be;Интернет-магазин;Abiti/Cerimonia;Numerica (38-50);48;4;1;3;25;37,2;9,3;5,5;-3,8;Tagliare (-3,8%);28
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Alfanumerica (XS-XL);XS;3;0;3;0;37,3;5,9;1,1;-4,8;Tagliare (-4,8%);5
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Alfanumerica (XS-XL);S;14;4;10;28,6;37,3;27,5;17,9;-9,5;Tagliare (-9,5%);90
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Alfanumerica (XS-XL);M;15;6;9;40;37,3;29,4;28,1;-1,3;Tagliare (-1,3%);141
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Alfanumerica (XS-XL);L;13;2;11;15,4;37,3;25,5;8,5;-17;Tagliare (-17,0%);42
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Alfanumerica (XS-XL);XL;6;7;0;116,7;37,3;11,8;44,4;32,6;Verifica Stock (+1 trasf.);222
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Numerica (38-50);38;1;0;1;0;41,1;0,9;0,4;-0,6;Tagliare (-0,6%);2
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Numerica (38-50);40;18;5;13;27,8;41,1;16,8;9,7;-7,2;Tagliare (-7,2%);48
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Numerica (38-50);42;26;6;20;23,1;41,1;24,3;11,4;-12,9;Tagliare (-12,9%);57
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Numerica (38-50);44;26;12;14;46,2;41,1;24,3;28,6;4,3;Confermare;143
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Numerica (38-50);46;22;16;6;72,7;41,1;20,6;40;19,5;Aumentare (+19,5%);200
+Ms-Ib-Be;Интернет-магазин;Pantaloni/Gonne;Numerica (38-50);48;14;5;9;35,7;41,1;13,1;10;-3,1;Tagliare (-3,1%);50
+Ms-Ib-Be;Интернет-магазин;Calzature;Calzature (35-41);37;0;1;0;ND;0;33,3;33,3;0;Verifica Stock (+1 trasf.);167
+Ms-Ib-Be;Интернет-магазин;Calzature;Calzature (35-41);38;0;1;0;ND;0;33,3;33,3;0;Verifica Stock (+1 trasf.);167
+Ms-Ib-Be;Интернет-магазин;Calzature;Calzature (35-41);39;0;1;0;ND;0;33,3;33,3;0;Verifica Stock (+1 trasf.);166
+Ms-Ib-Be;Интернет-магазин;Accessori/Taglia Unica;Alfanumerica (XS-XL);S;6;2;4;33,3;46,2;46,2;29,3;-16,9;Tagliare (-16,9%);146
+Ms-Ib-Be;Интернет-магазин;Accessori/Taglia Unica;Alfanumerica (XS-XL);M;7;4;3;57,1;46,2;53,8;70,7;16,9;Confermare;354
+Ms-Ib-Be;Интернет-магазин;Accessori/Taglia Unica;Taglia Unica (U);U;133;73;60;54,9;54,9;100;100;0;Confermare;500
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Maglieria;Alfanumerica (XS-XL);S;0;22;0;ND;0;31,9;31,9;0;Verifica Stock (+22 trasf.);159
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Maglieria;Alfanumerica (XS-XL);M;0;21;0;ND;0;30,4;30,4;0;Verifica Stock (+21 trasf.);152
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Maglieria;Alfanumerica (XS-XL);L;0;19;0;ND;0;27,5;27,5;0;Verifica Stock (+19 trasf.);138
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Maglieria;Alfanumerica (XS-XL);XL;0;7;0;ND;0;10,1;10,1;0;Verifica Stock (+7 trasf.);51
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Maglieria;Taglia Unica (U);U;0;3;0;ND;0;100;100;0;Verifica Stock (+3 trasf.);500
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Capispalla;Alfanumerica (XS-XL);S;0;12;0;ND;0;33,3;33,3;0;Verifica Stock (+12 trasf.);167
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Capispalla;Alfanumerica (XS-XL);M;0;15;0;ND;0;41,7;41,7;0;Verifica Stock (+15 trasf.);208
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Capispalla;Alfanumerica (XS-XL);L;0;6;0;ND;0;16,7;16,7;0;Verifica Stock (+6 trasf.);83
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Capispalla;Alfanumerica (XS-XL);XL;0;3;0;ND;0;8,3;8,3;0;Verifica Stock (+3 trasf.);42
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Capispalla;Numerica (38-50);42;0;4;0;ND;0;30,8;30,8;0;Verifica Stock (+4 trasf.);154
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Capispalla;Numerica (38-50);44;0;5;0;ND;0;38,5;38,5;0;Verifica Stock (+5 trasf.);192
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Capispalla;Numerica (38-50);46;0;3;0;ND;0;23,1;23,1;0;Verifica Stock (+3 trasf.);115
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Capispalla;Numerica (38-50);48;0;1;0;ND;0;7,7;7,7;0;Verifica Stock (+1 trasf.);39
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Abiti/Cerimonia;Alfanumerica (XS-XL);S;0;5;0;ND;0;22,7;22,7;0;Verifica Stock (+5 trasf.);114
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Abiti/Cerimonia;Alfanumerica (XS-XL);M;0;8;0;ND;0;36,4;36,4;0;Verifica Stock (+8 trasf.);182
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Abiti/Cerimonia;Alfanumerica (XS-XL);L;0;9;0;ND;0;40,9;40,9;0;Verifica Stock (+9 trasf.);204
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Abiti/Cerimonia;Numerica (38-50);42;0;1;0;ND;0;20;20;0;Verifica Stock (+1 trasf.);100
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Abiti/Cerimonia;Numerica (38-50);44;0;2;0;ND;0;40;40;0;Verifica Stock (+2 trasf.);200
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Abiti/Cerimonia;Numerica (38-50);46;0;1;0;ND;0;20;20;0;Verifica Stock (+1 trasf.);100
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Abiti/Cerimonia;Numerica (38-50);48;0;1;0;ND;0;20;20;0;Verifica Stock (+1 trasf.);100
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Alfanumerica (XS-XL);XS;0;2;0;ND;0;15,4;15,4;0;Verifica Stock (+2 trasf.);77
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Alfanumerica (XS-XL);S;0;6;0;ND;0;46,2;46,2;0;Verifica Stock (+6 trasf.);231
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Alfanumerica (XS-XL);M;0;1;0;ND;0;7,7;7,7;0;Verifica Stock (+1 trasf.);39
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Alfanumerica (XS-XL);L;0;1;0;ND;0;7,7;7,7;0;Verifica Stock (+1 trasf.);38
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Alfanumerica (XS-XL);XL;0;3;0;ND;0;23,1;23,1;0;Verifica Stock (+3 trasf.);115
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Numerica (38-50);40;0;4;0;ND;0;9,8;9,8;0;Verifica Stock (+4 trasf.);49
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Numerica (38-50);42;0;11;0;ND;0;26,8;26,8;0;Verifica Stock (+11 trasf.);134
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Numerica (38-50);44;0;13;0;ND;0;31,7;31,7;0;Verifica Stock (+13 trasf.);158
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Numerica (38-50);46;0;9;0;ND;0;22;22;0;Verifica Stock (+9 trasf.);110
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Pantaloni/Gonne;Numerica (38-50);48;0;4;0;ND;0;9,8;9,8;0;Verifica Stock (+4 trasf.);49
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Accessori/Taglia Unica;Alfanumerica (XS-XL);S;0;2;0;ND;0;66,7;66,7;0;Verifica Stock (+2 trasf.);333
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Accessori/Taglia Unica;Alfanumerica (XS-XL);M;0;1;0;ND;0;33,3;33,3;0;Verifica Stock (+1 trasf.);167
+TRANSFER;Luisa Spagnoli ТЦ Крокус Сити Молл;Accessori/Taglia Unica;Taglia Unica (U);U;0;74;0;ND;0;100;100;0;Verifica Stock (+74 trasf.);500

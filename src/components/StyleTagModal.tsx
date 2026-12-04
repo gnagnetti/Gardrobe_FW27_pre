@@ -45,20 +45,52 @@ export function StyleTagModal({
     [showResults, orders, refRows, activeTags],
   );
 
+  const best = useMemo(() => ranked.slice(0, 30), [ranked]);
+  const worst = useMemo(() => {
+    const worstCount = Math.max(0, Math.min(5, ranked.length - best.length));
+    return worstCount > 0 ? ranked.slice(-worstCount) : [];
+  }, [ranked, best.length]);
+
   const allSelected =
     availableTags.length > 0 && activeTags.length === availableTags.length;
 
-  const exportRows: ReportTableRow[] = ranked.map((item, idx) => ({
-    id: `tag-${item.key}-${idx}`,
-    image: item.photo,
-    cells: [
-      idx + 1,
-      item.model,
-      item.color,
-      item.tags.join(', '),
-      item.units,
+  const exportRows: ReportTableRow[] = useMemo(
+    () => [
+      ...best.map((item, idx) => ({
+        id: `tag-best-${item.key}-${idx}`,
+        image: item.photo,
+        cells: [
+          `Best ${idx + 1}`,
+          item.model,
+          item.color,
+          item.tags.join(', '),
+          item.units,
+        ],
+      })),
+      ...(worst.length
+        ? [
+            {
+              id: 'tag-worst-sep',
+              image: '',
+              variant: 'separator' as const,
+              cells: [`Bottom ${worst.length} — lowest performers`],
+            },
+            ...worst.map((item, idx) => ({
+              id: `tag-worst-${item.key}-${idx}`,
+              image: item.photo,
+              cells: [
+                `Worst ${worst.length - idx} (#${ranked.length - worst.length + idx + 1})`,
+                item.model,
+                item.color,
+                item.tags.join(', '),
+                item.units,
+              ],
+            })),
+          ]
+        : []),
     ],
-  }));
+    [best, worst, ranked.length],
+  );
 
   const handleCloseResults = () => {
     setShowResults(false);
@@ -134,10 +166,11 @@ export function StyleTagModal({
         <DialogContent expandable className="flex flex-col gap-3 overflow-hidden">
           <DialogHeader className="shrink-0 pr-16">
             <p className="eyebrow">
-              {subtitle} · {activeTags.join(', ')}
+              {subtitle} · {activeTags.join(', ')} · Best {best.length} / Worst{' '}
+              {worst.length}
             </p>
             <DialogTitle className="font-display text-3xl">
-              StyleTag Sales Ranking
+              Best and Worst Style by StyleTag
             </DialogTitle>
           </DialogHeader>
 
@@ -155,7 +188,7 @@ export function StyleTagModal({
               onClick={() => {
                 toast.info('Generating PDF…');
                 exportTablePdf(
-                  {title: 'StyleTag Sales Ranking', subtitle},
+                  {title: 'Best and Worst Style by StyleTag', subtitle},
                   EXPORT_COLUMNS,
                   exportRows,
                 ).catch((err) => {
@@ -171,10 +204,10 @@ export function StyleTagModal({
               onClick={() => {
                 toast.info('Generating Excel…');
                 exportTableExcel(
-                  'StyleTag Ranking',
+                  'Best Worst StyleTag',
                   EXPORT_COLUMNS,
                   exportRows,
-                  'styletag-sales-ranking.xlsx',
+                  'best-worst-style-by-styletag.xlsx',
                 ).catch((err) => {
                   console.error(err);
                   toast.error('Could not generate Excel.');
@@ -185,40 +218,93 @@ export function StyleTagModal({
             </Button>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto pr-2">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {ranked.map((item, idx) => (
-                <article
-                  key={item.key}
-                  className="flex min-w-0 gap-3 border border-border bg-card p-3"
-                >
-                  <RemoteImage
-                    src={item.photo}
-                    alt={item.model}
-                    className="h-24 w-20 shrink-0 border border-border"
-                  />
-                  <div className="min-w-0">
-                    <p className="eyebrow text-gold tabular-nums">#{idx + 1}</p>
-                    <p className="truncate font-display text-lg">{item.model}</p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {item.category} · {item.color}
-                    </p>
-                    <p className="mt-1 truncate text-xs text-muted-foreground">
-                      {item.tags.join(', ')}
-                    </p>
-                    <p className="mt-2 font-display text-xl text-gold tabular-nums">
-                      Sold: {item.units.toLocaleString('it-IT')} pcs
-                    </p>
+          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto pr-2">
+            {ranked.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No models matched the selected StyleTags.
+              </p>
+            ) : (
+              <>
+                <div>
+                  <p className="eyebrow mb-3 text-gold">
+                    Best {best.length} Performers (Top 30)
+                  </p>
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {best.map((item, idx) => (
+                      <article
+                        key={item.key}
+                        className="flex min-w-0 gap-3 border border-border bg-card p-3"
+                      >
+                        <RemoteImage
+                          src={item.photo}
+                          alt={item.model}
+                          className="h-24 w-20 shrink-0 border border-border"
+                        />
+                        <div className="min-w-0">
+                          <p className="eyebrow text-gold tabular-nums">
+                            Best #{idx + 1}
+                          </p>
+                          <p className="truncate font-display text-lg">
+                            {item.model}
+                          </p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {item.category} · {item.color}
+                          </p>
+                          <p className="mt-1 truncate text-xs text-muted-foreground">
+                            {item.tags.join(', ')}
+                          </p>
+                          <p className="mt-2 font-display text-xl text-gold tabular-nums">
+                            Sold: {item.units.toLocaleString('it-IT')} pcs
+                          </p>
+                        </div>
+                      </article>
+                    ))}
                   </div>
-                </article>
-              ))}
+                </div>
 
-              {ranked.length === 0 && (
-                <p className="text-sm text-muted-foreground">
-                  No models matched the selected StyleTags.
-                </p>
-              )}
-            </div>
+                {worst.length > 0 && (
+                  <div className="border-t border-border pt-5">
+                    <p className="eyebrow mb-3 text-destructive">
+                      Worst {worst.length} — Lowest Performers
+                    </p>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                      {worst.map((item, idx) => {
+                        const trueRank = ranked.length - worst.length + idx + 1;
+                        return (
+                          <article
+                            key={`worst-${item.key}`}
+                            className="flex min-w-0 gap-3 border border-destructive/30 bg-card p-3"
+                          >
+                            <RemoteImage
+                              src={item.photo}
+                              alt={item.model}
+                              className="h-24 w-20 shrink-0 border border-border"
+                            />
+                            <div className="min-w-0">
+                              <p className="eyebrow text-destructive tabular-nums">
+                                Worst {worst.length - idx} · #{trueRank}
+                              </p>
+                              <p className="truncate font-display text-lg">
+                                {item.model}
+                              </p>
+                              <p className="truncate text-xs text-muted-foreground">
+                                {item.category} · {item.color}
+                              </p>
+                              <p className="mt-1 truncate text-xs text-muted-foreground">
+                                {item.tags.join(', ')}
+                              </p>
+                              <p className="mt-2 font-display text-xl text-destructive tabular-nums">
+                                Sold: {item.units.toLocaleString('it-IT')} pcs
+                              </p>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </DialogContent>
       </Dialog>
