@@ -16,6 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Ruler,
+  Scale,
   Search,
   ShieldAlert,
   SlidersHorizontal,
@@ -44,7 +45,10 @@ import {
   ZAxis,
 } from 'recharts';
 import {toast} from 'sonner';
-import {exportProductManagerPdf} from '../lib/exporters';
+import {
+  exportProductManagerActiveTabPdf,
+  exportProductManagerPdf,
+} from '../lib/exporters';
 import {
   BENCHMARK_STORAGE_KEY,
   buildAuditOrdersFromCollection,
@@ -72,12 +76,14 @@ import {
   analyzeColorMatrix,
   analyzeDepthAndAssortment,
   analyzeSizeCurve,
+  analyzeTopBottomRatio,
   extractSellOutRows,
   extractSpecificheOptions,
   simulateLongTailReallocation,
   type IdealCurveConfig,
   type MacroBlockId,
 } from '../lib/productManager';
+import type {MacroAnalisiCategory} from '../lib/macroAnalisiDb';
 import type {
   AuditOrderRow,
   CollectionAnalysis,
@@ -90,7 +96,7 @@ import type {
 } from '../types/garderobe';
 import {Button, RemoteImage, cn} from './ui/Primitives';
 
-type ActiveTab = 'sizes' | 'colors' | 'depth' | 'audit';
+type ActiveTab = 'sizes' | 'topBottom' | 'colors' | 'depth' | 'audit';
 type ColorViewMode = 'blocks' | 'codes';
 type AuditSubView = 'executive' | 'buyer';
 
@@ -161,6 +167,12 @@ export function ProductManagerModal({
   const [selectedColorCluster, setSelectedColorCluster] = useState<
     'all' | MacroBlockId
   >('all');
+
+  // Section Top/Bottom filters
+  const [tbMacroFilter, setTbMacroFilter] = useState<
+    'all' | MacroAnalisiCategory | 'ALTRO'
+  >('all');
+  const [tbSkuSearch, setTbSkuSearch] = useState('');
 
   // Section C filters & What-If simulator
   const [skuSearch, setSkuSearch] = useState('');
@@ -344,6 +356,27 @@ export function ProductManagerModal({
       analyzeDepthAndAssortment(orders, refRows, analysis, sellOutRows, lang),
     [orders, refRows, analysis, sellOutRows, lang],
   );
+
+  const topBottomAnalysis = useMemo(
+    () => analyzeTopBottomRatio(orders, refRows, lang, analysis),
+    [orders, refRows, lang, analysis],
+  );
+
+  const filteredTopBottomSkus = useMemo(() => {
+    const q = tbSkuSearch.trim().toLowerCase();
+    return topBottomAnalysis.orderedSkus.filter((item) => {
+      if (tbMacroFilter !== 'all' && item.macroAnalisi !== tbMacroFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.styleName.toLowerCase().includes(q) ||
+        item.styleNumber.toLowerCase().includes(q) ||
+        item.colorName.toLowerCase().includes(q) ||
+        item.sottogruppo.toLowerCase().includes(q)
+      );
+    });
+  }, [topBottomAnalysis.orderedSkus, tbMacroFilter, tbSkuSearch]);
 
   const whatIf = useMemo(
     () => simulateLongTailReallocation(depthAnalysis, cutPercent),
@@ -972,6 +1005,10 @@ export function ProductManagerModal({
                         'en',
                       )
                     : depthAnalysis;
+                const pdfTopBottomAnalysis =
+                  lang === 'ru'
+                    ? analyzeTopBottomRatio(orders, refRows, 'en', analysis)
+                    : topBottomAnalysis;
                 const pdfWhatIf =
                   lang === 'ru'
                     ? simulateLongTailReallocation(pdfDepthAnalysis, cutPercent)
@@ -979,6 +1016,7 @@ export function ProductManagerModal({
                 exportProductManagerPdf({
                   marketLabel,
                   sizeAnalysis: pdfSizeAnalysis,
+                  topBottomAnalysis: pdfTopBottomAnalysis,
                   colorAnalysis: pdfColorAnalysis,
                   depthAnalysis: pdfDepthAnalysis,
                   whatIf: pdfWhatIf,
@@ -998,7 +1036,120 @@ export function ProductManagerModal({
               variant="outline"
               size="sm"
               className="whitespace-nowrap shrink-0"
-              onClick={() => window.print()}
+              onClick={() => {
+                toast.info(t.printGeneratingToast);
+                const pdfLang: PmLang = lang === 'ru' ? 'en' : lang;
+                const pdfSizeAnalysis =
+                  lang === 'ru'
+                    ? analyzeSizeCurve(
+                        orders,
+                        refRows,
+                        effectiveSpecFilter,
+                        idealConfig,
+                        sellOutRows,
+                        'en',
+                      )
+                    : sizeAnalysis;
+                const pdfColorAnalysis =
+                  lang === 'ru'
+                    ? analyzeColorMatrix(
+                        orders,
+                        refRows,
+                        colorOverrides,
+                        sellOutRows,
+                        'en',
+                      )
+                    : colorAnalysis;
+                const pdfDepthAnalysis =
+                  lang === 'ru'
+                    ? analyzeDepthAndAssortment(
+                        orders,
+                        refRows,
+                        analysis,
+                        sellOutRows,
+                        'en',
+                      )
+                    : depthAnalysis;
+                const pdfTopBottomAnalysis =
+                  lang === 'ru'
+                    ? analyzeTopBottomRatio(orders, refRows, 'en', analysis)
+                    : topBottomAnalysis;
+                const pdfTopBottomFilteredSkus =
+                  lang === 'ru'
+                    ? pdfTopBottomAnalysis.orderedSkus.filter((item) => {
+                        if (
+                          tbMacroFilter !== 'all' &&
+                          item.macroAnalisi !== tbMacroFilter
+                        ) {
+                          return false;
+                        }
+                        const q = tbSkuSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          item.styleName.toLowerCase().includes(q) ||
+                          item.styleNumber.toLowerCase().includes(q) ||
+                          item.colorName.toLowerCase().includes(q) ||
+                          item.sottogruppo.toLowerCase().includes(q)
+                        );
+                      })
+                    : filteredTopBottomSkus;
+                const pdfWhatIf =
+                  lang === 'ru'
+                    ? simulateLongTailReallocation(pdfDepthAnalysis, cutPercent)
+                    : whatIf;
+                const pdfDepthFilteredSkus =
+                  lang === 'ru'
+                    ? pdfDepthAnalysis.skus.filter((s) => {
+                        if (skuRiskFilter === 'high' && s.risk !== 'high')
+                          return false;
+                        if (skuRiskFilter === 'medium' && s.risk !== 'medium')
+                          return false;
+                        if (skuRiskFilter === 'iconic' && !s.isIconic)
+                          return false;
+                        const q = skuSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          s.styleName.toLowerCase().includes(q) ||
+                          s.styleNumber.toLowerCase().includes(q) ||
+                          s.colorName.toLowerCase().includes(q) ||
+                          s.categoryLabel.toLowerCase().includes(q)
+                        );
+                      })
+                    : filteredSkus;
+
+                exportProductManagerActiveTabPdf({
+                  activeTab,
+                  marketLabel,
+                  lang: pdfLang,
+                  sellOutFileName: activeSellOut?.fileName ?? null,
+                  sizeAnalysis: pdfSizeAnalysis,
+                  selectedSpecLabel: activeSpecOption.label,
+                  topBottomAnalysis: pdfTopBottomAnalysis,
+                  filteredTopBottomSkus: pdfTopBottomFilteredSkus,
+                  tbMacroFilter,
+                  tbSkuSearch,
+                  colorAnalysis: pdfColorAnalysis,
+                  colorViewMode,
+                  colorClassFilter,
+                  colorSearch,
+                  depthAnalysis: pdfDepthAnalysis,
+                  filteredDepthSkus: pdfDepthFilteredSkus,
+                  whatIf: pdfWhatIf,
+                  cutPercent,
+                  skuRiskFilter,
+                  skuSearch,
+                  auditAnalysis,
+                  filteredAuditRows,
+                  auditFilterSummary: `${t.secD.filterStore}: ${effectiveAuditStore} · ${t.secD.filterCat}: ${effectiveAuditCat} · ${t.secD.filterScale}: ${effectiveAuditScale} · ${t.secD.filterStatus}: ${auditFilterStatus}`,
+                  benchmarkFileName:
+                    auditAnalysis.mode === 'standalone'
+                      ? 'Stand-Alone Gaussian'
+                      : benchmarkState.fileName,
+                }).catch((err) => {
+                  console.error(err);
+                  toast.error(t.printErrorToast);
+                });
+              }}
             >
               <Printer className="h-3.5 w-3.5" />
               {t.printBtn}
@@ -1170,6 +1321,11 @@ export function ProductManagerModal({
                 id: 'sizes',
                 label: t.tabs.sizes,
                 Icon: Ruler,
+              },
+              {
+                id: 'topBottom',
+                label: t.tabs.topBottom,
+                Icon: Scale,
               },
               {
                 id: 'colors',
@@ -1547,7 +1703,917 @@ export function ProductManagerModal({
           </section>
         )}
 
-        {/* ===================== SEZIONE B: MATRICE COLORE ===================== */}
+        {/* ===================== SEZIONE B: RAPPORTO TOP / BOTTOM ===================== */}
+        {activeTab === 'topBottom' && (
+          <section className="mt-6 space-y-6">
+            {/* Merchandiser Status Banner */}
+            {(() => {
+              const tbTone =
+                topBottomAnalysis.status === 'optimal'
+                  ? {
+                      dotBg: 'bg-emerald-700',
+                      text: 'text-emerald-800',
+                      boxBg: 'bg-emerald-50/60 border-emerald-300',
+                      ratioText: 'text-emerald-800',
+                    }
+                  : topBottomAnalysis.status === 'missing'
+                    ? {
+                        dotBg: 'bg-red-700',
+                        text: 'text-red-800',
+                        boxBg: 'bg-red-50/70 border-red-300',
+                        ratioText: 'text-[#B91C1C]',
+                      }
+                    : {
+                        dotBg: 'bg-amber-600',
+                        text: 'text-amber-900',
+                        boxBg: 'bg-amber-50/70 border-amber-300',
+                        ratioText: 'text-amber-800',
+                      };
+              const ratioFormatted =
+                topBottomAnalysis.orderTopBottomSkuRatio !== null
+                  ? topBottomAnalysis.orderTopBottomSkuRatio.toFixed(2)
+                  : t.secTB.ratioNotAvail;
+              const topCov =
+                topBottomAnalysis.catalogTopSkus > 0
+                  ? (
+                      (topBottomAnalysis.orderTopSkus /
+                        topBottomAnalysis.catalogTopSkus) *
+                      100
+                    ).toFixed(1)
+                  : '0.0';
+              const bottomCov =
+                topBottomAnalysis.catalogBottomSkus > 0
+                  ? (
+                      (topBottomAnalysis.orderBottomSkus /
+                        topBottomAnalysis.catalogBottomSkus) *
+                      100
+                    ).toFixed(1)
+                  : '0.0';
+              const deltaDisplay =
+                topBottomAnalysis.deltaRatio !== null
+                  ? `${topBottomAnalysis.deltaRatio >= 0 ? '+' : ''}${topBottomAnalysis.deltaRatio.toFixed(2)}`
+                  : t.secTB.ratioNotAvail;
+              const unitsRatioStr =
+                topBottomAnalysis.unitsRatio !== null
+                  ? topBottomAnalysis.unitsRatio.toFixed(2)
+                  : t.secTB.ratioNotAvail;
+              const valueRatioStr =
+                topBottomAnalysis.valueRatio !== null
+                  ? topBottomAnalysis.valueRatio.toFixed(2)
+                  : t.secTB.ratioNotAvail;
+
+              const calc = topBottomAnalysis.rebalanceCalc;
+              const rebalanceHeadline =
+                topBottomAnalysis.status === 'optimal'
+                  ? 'OK · 1.57'
+                  : calc.addTarget === 'BOTTOM'
+                    ? `+${calc.ceilAdd} BOTTOM`
+                    : calc.addTarget === 'TOP'
+                      ? `+${calc.ceilAdd} TOP`
+                      : t.secTB.ratioNotAvail;
+
+              const sideUnitLabel =
+                calc.addTarget === 'BOTTOM' ? 'BOTTOM' : 'TOP';
+              const calcFormulaExpr =
+                calc.addTarget === 'BOTTOM'
+                  ? `⌈ (${topBottomAnalysis.orderTopSkus} / 1.57) − ${topBottomAnalysis.orderBottomSkus} ⌉ = ${calc.exactTargetCount.toFixed(2)} − ${topBottomAnalysis.orderBottomSkus}`
+                  : `⌈ (${topBottomAnalysis.orderBottomSkus} × 1.57) − ${topBottomAnalysis.orderTopSkus} ⌉ = ${calc.exactTargetCount.toFixed(2)} − ${topBottomAnalysis.orderTopSkus}`;
+              const ceilDeltaStr =
+                calc.ceilDeltaFromTarget !== null
+                  ? `${calc.ceilDeltaFromTarget >= 0 ? '+' : ''}${calc.ceilDeltaFromTarget.toFixed(2)}`
+                  : '0.00';
+              const roundDeltaStr =
+                calc.roundDeltaFromTarget !== null
+                  ? `${calc.roundDeltaFromTarget >= 0 ? '+' : ''}${calc.roundDeltaFromTarget.toFixed(2)}`
+                  : '0.00';
+              const showRoundAlternative =
+                calc.roundAdd > 0 &&
+                calc.roundAdd !== calc.ceilAdd &&
+                calc.roundNewRatio !== null;
+
+              return (
+                <>
+                  <div
+                    className={cn(
+                      'flex flex-col gap-4 border p-5',
+                      tbTone.boxBg,
+                    )}
+                  >
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="flex items-start gap-3">
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'mt-1 h-3.5 w-3.5 shrink-0 rounded-full',
+                            tbTone.dotBg,
+                          )}
+                        />
+                        <div>
+                          <p className={cn('text-sm font-semibold', tbTone.text)}>
+                            {t.secTB.bannerPrefix} {topBottomAnalysis.statusBadge}
+                          </p>
+                          <p className="mt-1 text-xs font-medium text-foreground">
+                            {topBottomAnalysis.diagnosisTitle}
+                          </p>
+                          <p className="mt-0.5 text-xs text-foreground/80">
+                            {topBottomAnalysis.diagnosisDetail}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 gap-6 text-right tabular-nums">
+                        <div>
+                          <p className="eyebrow">ORDER RATIO</p>
+                          <p
+                            className={cn(
+                              'font-display text-2xl',
+                              tbTone.ratioText,
+                            )}
+                          >
+                            {ratioFormatted}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {topBottomAnalysis.orderTopSkus} /{' '}
+                            {topBottomAnalysis.orderBottomSkus} SKU
+                          </p>
+                        </div>
+                        <div>
+                          <p className="eyebrow">TARGET</p>
+                          <p className="font-display text-2xl text-[#1B2A4A]">
+                            {topBottomAnalysis.targetRatioDisplay.toFixed(2)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {calc.addTarget !== 'NONE' && calc.isOutsideCorridor && (
+                      <div className="border border-amber-300/80 bg-[#FDFCF9]/95 p-4 text-xs tabular-nums">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <p className="eyebrow text-[#9E7C38]">
+                            {t.secTB.calcEyebrow}
+                          </p>
+                          <p className="font-medium text-[#1B2A4A]">
+                            {calc.addTarget === 'BOTTOM'
+                              ? t.secTB.calcAddSideBottom
+                              : t.secTB.calcAddSideTop}
+                          </p>
+                        </div>
+
+                        <p className="mt-1.5 font-mono text-[11px] text-[#1B2A4A]/90">
+                          {t.secTB.calcExactStep(
+                            calcFormulaExpr,
+                            calc.xExact.toFixed(2),
+                            sideUnitLabel,
+                          )}
+                        </p>
+
+                        <div
+                          className={cn(
+                            'mt-3 grid gap-3',
+                            showRoundAlternative
+                              ? 'sm:grid-cols-2'
+                              : 'sm:grid-cols-1',
+                          )}
+                        >
+                          <div className="border border-[#B68D4C]/60 bg-[#FAF5EB] p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-[#1B2A4A]">
+                                {t.secTB.calcCeilOption}
+                              </span>
+                              <span className="font-display text-base font-semibold text-[#9E7C38]">
+                                {t.secTB.calcAddBadge(calc.ceilAdd, sideUnitLabel)}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-foreground/85">
+                              <span>
+                                {t.secTB.calcNewTotalLabel(
+                                  calc.ceilNewTotal,
+                                  sideUnitLabel,
+                                )}
+                              </span>
+                              <span className="font-semibold text-[#1B2A4A]">
+                                {t.secTB.calcNewRatioLabel(
+                                  calc.ceilNewRatio !== null
+                                    ? calc.ceilNewRatio.toFixed(2)
+                                    : t.secTB.ratioNotAvail,
+                                )}
+                              </span>
+                              <span className="font-medium text-emerald-800">
+                                {t.secTB.calcOutcomeReached(ceilDeltaStr)}
+                              </span>
+                            </div>
+                          </div>
+
+                          {showRoundAlternative && (
+                            <div className="border border-border bg-card p-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium text-foreground">
+                                  {t.secTB.calcRoundOption}
+                                </span>
+                                <span className="font-display text-base text-[#1B2A4A]">
+                                  {t.secTB.calcAddBadge(
+                                    calc.roundAdd,
+                                    sideUnitLabel,
+                                  )}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                                <span>
+                                  {t.secTB.calcNewTotalLabel(
+                                    calc.roundNewTotal,
+                                    sideUnitLabel,
+                                  )}
+                                </span>
+                                <span className="font-semibold text-[#1B2A4A]">
+                                  {t.secTB.calcNewRatioLabel(
+                                    calc.roundNewRatio !== null
+                                      ? calc.roundNewRatio.toFixed(2)
+                                      : t.secTB.ratioNotAvail,
+                                  )}
+                                </span>
+                                <span>
+                                  {t.secTB.calcOutcomeClose(roundDeltaStr)}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {calc.addTarget !== 'NONE' && !calc.isOutsideCorridor && (
+                      <div className="border-t border-emerald-200/90 pt-2.5 text-[11px] text-emerald-950/85 tabular-nums flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono">
+                          {t.secTB.calcExactStep(
+                            calcFormulaExpr,
+                            calc.xExact.toFixed(2),
+                            sideUnitLabel,
+                          )}
+                        </span>
+                        <span>
+                          {t.secTB.calcOptionalNote(
+                            calc.ceilAdd,
+                            sideUnitLabel,
+                            calc.ceilNewTotal,
+                            calc.ceilNewRatio !== null
+                              ? calc.ceilNewRatio.toFixed(2)
+                              : t.secTB.ratioNotAvail,
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 4-Card KPI Strip */}
+                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="border border-border bg-card p-5">
+                      <p className="eyebrow">{t.secTB.kpiRatioTitle}</p>
+                      <p className="mt-2 font-display text-3xl text-[#1B2A4A] tabular-nums">
+                        {ratioFormatted}
+                        <span className="ml-2 text-base font-sans text-muted-foreground">
+                          vs {topBottomAnalysis.targetRatioDisplay.toFixed(2)}
+                        </span>
+                      </p>
+                      <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+                        {t.secTB.kpiRatioTargetSub(
+                          topBottomAnalysis.targetRatioDisplay.toFixed(2),
+                          deltaDisplay,
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="border border-border bg-card p-5">
+                      <p className="eyebrow">{t.secTB.kpiTopSkusTitle}</p>
+                      <p className="mt-2 font-display text-3xl text-[#1B2A4A] tabular-nums">
+                        {topBottomAnalysis.orderTopSkus}
+                        <span className="ml-2 text-base font-sans text-muted-foreground">
+                          SKU
+                        </span>
+                      </p>
+                      <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+                        {t.secTB.kpiCatalogSub(
+                          topBottomAnalysis.catalogTopSkus,
+                          topCov,
+                          topBottomAnalysis.topStylesCount,
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="border border-border bg-card p-5">
+                      <p className="eyebrow">{t.secTB.kpiBottomSkusTitle}</p>
+                      <p className="mt-2 font-display text-3xl text-[#9E7C38] tabular-nums">
+                        {topBottomAnalysis.orderBottomSkus}
+                        <span className="ml-2 text-base font-sans text-muted-foreground">
+                          SKU
+                        </span>
+                      </p>
+                      <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+                        {t.secTB.kpiCatalogSub(
+                          topBottomAnalysis.catalogBottomSkus,
+                          bottomCov,
+                          topBottomAnalysis.bottomStylesCount,
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="border border-border bg-card p-5">
+                      <p className="eyebrow">{t.secTB.kpiRebalanceTitle}</p>
+                      <p
+                        className={cn(
+                          'mt-2 font-display text-2xl tabular-nums',
+                          topBottomAnalysis.status === 'optimal'
+                            ? 'text-emerald-800'
+                            : 'text-[#B45309]',
+                        )}
+                      >
+                        {rebalanceHeadline}
+                      </p>
+                      <p className="mt-2 text-xs text-muted-foreground tabular-nums">
+                        {t.secTB.kpiUnitsRatioSub(unitsRatioStr, valueRatioStr)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Chart + Rebalance Calculator */}
+                  <div className="grid gap-6 lg:grid-cols-12">
+                    <div className="border border-border bg-card p-5 lg:col-span-7">
+                      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                        <div>
+                          <h2 className="font-display text-2xl text-[#1B2A4A]">
+                            {t.secTB.chartTitle}
+                          </h2>
+                          <p className="text-xs text-muted-foreground">
+                            {t.secTB.chartSub}
+                          </p>
+                        </div>
+                        <p className="text-xs font-medium text-muted-foreground tabular-nums">
+                          {topBottomAnalysis.totalOrderedSkus} /{' '}
+                          {topBottomAnalysis.catalogTotalSkus} SKU
+                        </p>
+                      </div>
+
+                      <div className="h-[310px] w-full">
+                        <ResponsiveContainer width="100%" height={310}>
+                          <BarChart
+                            data={topBottomAnalysis.macroBreakdown}
+                            margin={{top: 10, right: 16, left: -12, bottom: 5}}
+                          >
+                            <CartesianGrid
+                              strokeDasharray="3 3"
+                              stroke="#E5DDD0"
+                            />
+                            <XAxis
+                              dataKey="label"
+                              interval={0}
+                              tick={{fontSize: 10, fill: CHARCOAL}}
+                            />
+                            <YAxis
+                              tickFormatter={(v) => `${v}%`}
+                              tick={{fontSize: 11, fill: CHARCOAL}}
+                            />
+                            <Tooltip
+                              formatter={(value: unknown, name: unknown) => [
+                                `${Number(value ?? 0).toFixed(1)}%`,
+                                String(name ?? ''),
+                              ]}
+                              contentStyle={{
+                                backgroundColor: '#FDFCF9',
+                                border: '1px solid #D9CFC0',
+                                fontSize: '12px',
+                              }}
+                            />
+                            <Legend wrapperStyle={{fontSize: '12px'}} />
+                            <Bar
+                              dataKey="orderSkuPct"
+                              name={t.secTB.seriesOrderPct}
+                              fill={NAVY}
+                              barSize={24}
+                              radius={[2, 2, 0, 0]}
+                            />
+                            <Bar
+                              dataKey="catalogSharePct"
+                              name={t.secTB.seriesCatalogPct}
+                              fill={CAMEL}
+                              barSize={24}
+                              radius={[2, 2, 0, 0]}
+                            />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+
+                    <div className="border border-border bg-card p-5 lg:col-span-5 flex flex-col justify-between gap-4">
+                      <div>
+                        <p className="eyebrow">{t.secTB.rebalancePanelTitle}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {t.secTB.rebalancePanelSub(
+                            topBottomAnalysis.targetRatioDisplay.toFixed(2),
+                          )}
+                        </p>
+
+                        <div className="mt-4 divide-y divide-border/70 border border-border text-xs tabular-nums">
+                          <div className="flex items-center justify-between px-3.5 py-2.5 bg-[#FAF5EB]/70">
+                            <span className="font-semibold text-[#1B2A4A]">
+                              {t.secTB.metricSkuLabel}
+                            </span>
+                            <span className="font-semibold text-[#1B2A4A]">
+                              {topBottomAnalysis.orderTopSkus} /{' '}
+                              {topBottomAnalysis.orderBottomSkus} ={' '}
+                              {ratioFormatted}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between px-3.5 py-2">
+                            <span className="text-muted-foreground">
+                              {t.secTB.metricStyleLabel}
+                            </span>
+                            <span className="font-medium">
+                              {topBottomAnalysis.topStylesCount} /{' '}
+                              {topBottomAnalysis.bottomStylesCount} ={' '}
+                              {topBottomAnalysis.styleRatio !== null
+                                ? topBottomAnalysis.styleRatio.toFixed(2)
+                                : t.secTB.ratioNotAvail}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between px-3.5 py-2">
+                            <span className="text-muted-foreground">
+                              {t.secTB.metricUnitsLabel}
+                            </span>
+                            <span className="font-medium">
+                              {topBottomAnalysis.topUnits.toLocaleString(
+                                numLocale,
+                              )}{' '}
+                              /{' '}
+                              {topBottomAnalysis.bottomUnits.toLocaleString(
+                                numLocale,
+                              )}{' '}
+                              = {unitsRatioStr}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between px-3.5 py-2">
+                            <span className="text-muted-foreground">
+                              {t.secTB.metricValueLabel}
+                            </span>
+                            <span className="font-medium">
+                              {formatEuro(topBottomAnalysis.topValue)} /{' '}
+                              {formatEuro(topBottomAnalysis.bottomValue)} ={' '}
+                              {valueRatioStr}
+                            </span>
+                          </div>
+                          {calc.addTarget !== 'NONE' && (
+                            <>
+                              <div className="flex items-center justify-between px-3.5 py-2">
+                                <span className="text-muted-foreground">
+                                  {t.secTB.calcCeilOption}
+                                </span>
+                                <span className="font-semibold text-[#9E7C38]">
+                                  +{calc.ceilAdd} {sideUnitLabel} SKU (→{' '}
+                                  {calc.ceilNewTotal} ·{' '}
+                                  {calc.ceilNewRatio !== null
+                                    ? calc.ceilNewRatio.toFixed(2)
+                                    : t.secTB.ratioNotAvail}
+                                  )
+                                </span>
+                              </div>
+                              {showRoundAlternative && (
+                                <div className="flex items-center justify-between px-3.5 py-2">
+                                  <span className="text-muted-foreground">
+                                    {t.secTB.calcRoundOption}
+                                  </span>
+                                  <span className="font-semibold text-[#1B2A4A]">
+                                    +{calc.roundAdd} {sideUnitLabel} SKU (→{' '}
+                                    {calc.roundNewTotal} ·{' '}
+                                    {calc.roundNewRatio !== null
+                                      ? calc.roundNewRatio.toFixed(2)
+                                      : t.secTB.ratioNotAvail}
+                                    )
+                                  </span>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="border border-[#B68D4C]/40 bg-[#FAF5EB] p-3.5 text-xs">
+                        <p className="eyebrow text-[#9E7C38]">
+                          {t.secTB.actionLabel}
+                        </p>
+                        <p className="mt-1 font-medium text-[#1B2A4A]">
+                          {topBottomAnalysis.primaryActionText}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* TOP vs BOTTOM Subgroups Comparison */}
+                  <div className="border border-border bg-card p-5">
+                    <div className="border-b border-border/70 pb-3">
+                      <h2 className="font-display text-2xl text-[#1B2A4A]">
+                        {t.secTB.subgroupsTitle}
+                      </h2>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {t.secTB.subgroupsSub}
+                      </p>
+                    </div>
+
+                    <div className="mt-4 grid gap-6 lg:grid-cols-2">
+                      {(
+                        [
+                          {
+                            title: t.secTB.topGroupHeader,
+                            accent: NAVY,
+                            list: topBottomAnalysis.topSubgroups,
+                          },
+                          {
+                            title: t.secTB.bottomGroupHeader,
+                            accent: CAMEL,
+                            list: topBottomAnalysis.bottomSubgroups,
+                          },
+                        ] as const
+                      ).map((panel) => (
+                        <div key={panel.title}>
+                          <p className="eyebrow mb-2 text-[#1B2A4A]">
+                            {panel.title}
+                          </p>
+                          <div className="space-y-2.5">
+                            {panel.list.map((sg) => (
+                              <div
+                                key={`${sg.macroAnalisi}-${sg.sottogruppo}`}
+                                className="border border-border/70 bg-background px-3 py-2.5 text-xs"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-[#1B2A4A]">
+                                    {sg.sottogruppo}
+                                  </span>
+                                  <span className="text-muted-foreground tabular-nums">
+                                    {sg.orderSkus} / {sg.catalogSkus} SKU ·{' '}
+                                    {sg.orderUnits.toLocaleString(numLocale)}{' '}
+                                    {pcsUnit} · {sg.shareInsideMacroPct.toFixed(1)}%
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 h-1.5 w-full bg-secondary">
+                                  <div
+                                    className="h-full transition-all"
+                                    style={{
+                                      width: `${Math.min(100, sg.shareInsideMacroPct)}%`,
+                                      backgroundColor: panel.accent,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Full Macro Analisi Breakdown Table */}
+                  <div className="border border-border bg-card p-5 overflow-x-auto">
+                    <div className="mb-3">
+                      <h2 className="font-display text-2xl text-[#1B2A4A]">
+                        {t.secTB.macroTableTitle}
+                      </h2>
+                      <p className="text-xs text-muted-foreground">
+                        {t.secTB.macroTableSub}
+                      </p>
+                    </div>
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-border text-left text-muted-foreground">
+                          <th className="py-2 pr-3 font-medium">
+                            {t.secTB.colMacro}
+                          </th>
+                          <th className="py-2 px-3 text-right font-medium">
+                            {t.secTB.colOrderSkus}
+                          </th>
+                          <th className="py-2 px-3 text-right font-medium">
+                            {t.secTB.colOrderSkuPct}
+                          </th>
+                          <th className="py-2 px-3 text-right font-medium">
+                            {t.secTB.colCatalogSkus}
+                          </th>
+                          <th className="py-2 px-3 text-right font-medium">
+                            {t.secTB.colCatalogPct}
+                          </th>
+                          <th className="py-2 px-3 text-right font-medium">
+                            {t.secTB.colCoverage}
+                          </th>
+                          <th className="py-2 px-3 text-right font-medium">
+                            {t.secTB.colStyles}
+                          </th>
+                          <th className="py-2 px-3 text-right font-medium">
+                            {t.secTB.colUnits}
+                          </th>
+                          <th className="py-2 px-3 text-right font-medium">
+                            {t.secTB.colAvgDepth}
+                          </th>
+                          <th className="py-2 pl-3 text-right font-medium">
+                            {t.secTB.colValue}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {topBottomAnalysis.macroBreakdown.map((row) => {
+                          const highlight =
+                            row.macro === 'TOP' || row.macro === 'BOTTOM';
+                          return (
+                            <tr
+                              key={row.macro}
+                              className={cn(
+                                'border-b border-border/60 last:border-0 tabular-nums',
+                                highlight && 'bg-[#FAF5EB]/55',
+                              )}
+                            >
+                              <td className="py-2 pr-3 font-semibold text-[#1B2A4A]">
+                                {row.label}
+                              </td>
+                              <td className="py-2 px-3 text-right font-semibold text-[#1B2A4A]">
+                                {row.orderSkus}
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                {row.orderSkuPct.toFixed(1)}%
+                              </td>
+                              <td className="py-2 px-3 text-right text-muted-foreground">
+                                {row.catalogSkus}
+                              </td>
+                              <td className="py-2 px-3 text-right text-muted-foreground">
+                                {row.catalogSharePct.toFixed(1)}%
+                              </td>
+                              <td className="py-2 px-3 text-right font-medium text-[#9E7C38]">
+                                {row.assortmentCoveragePct.toFixed(1)}%
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                {row.orderStyles}
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                {row.orderUnits.toLocaleString(numLocale)}
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                {row.avgUnitsPerSku.toFixed(1)}
+                              </td>
+                              <td className="py-2 pl-3 text-right font-medium">
+                                {formatEuro(row.orderValue)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Ordered SKUs Inventory + Rebalance Catalog Suggestions */}
+                  <div className="grid gap-6 lg:grid-cols-12">
+                    <div className="border border-border bg-card p-5 lg:col-span-8">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+                        <div>
+                          <h2 className="font-display text-2xl text-[#1B2A4A]">
+                            {t.secTB.skuTableTitle(filteredTopBottomSkus.length)}
+                          </h2>
+                          <p className="text-xs text-muted-foreground">
+                            {t.secTB.skuTableSub}
+                          </p>
+                        </div>
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                          <input
+                            type="text"
+                            value={tbSkuSearch}
+                            onChange={(e) => setTbSkuSearch(e.target.value)}
+                            placeholder={t.secTB.searchPlaceholder}
+                            className="h-8 w-56 border border-input bg-background pl-8 pr-2.5 text-xs focus:outline-none focus:border-[#1B2A4A]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setTbMacroFilter('all')}
+                          className={cn(
+                            'cursor-pointer whitespace-nowrap border px-2.5 py-1 text-xs transition-colors',
+                            tbMacroFilter === 'all'
+                              ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                              : 'border-border bg-background hover:border-[#B68D4C]',
+                          )}
+                        >
+                          {t.secTB.filterAll} ({topBottomAnalysis.totalOrderedSkus})
+                        </button>
+                        {topBottomAnalysis.macroBreakdown
+                          .filter((m) => m.orderSkus > 0)
+                          .map((m) => (
+                            <button
+                              key={m.macro}
+                              type="button"
+                              onClick={() => setTbMacroFilter(m.macro)}
+                              className={cn(
+                                'cursor-pointer whitespace-nowrap border px-2.5 py-1 text-xs transition-colors',
+                                tbMacroFilter === m.macro
+                                  ? 'border-[#1B2A4A] bg-[#1B2A4A] text-[#FBF9F5]'
+                                  : 'border-border bg-background hover:border-[#B68D4C]',
+                              )}
+                            >
+                              {m.label} ({m.orderSkus})
+                            </button>
+                          ))}
+                      </div>
+
+                      <div className="mt-3 overflow-x-auto">
+                        {filteredTopBottomSkus.length === 0 ? (
+                          <p className="py-12 text-center text-xs text-muted-foreground">
+                            {t.secTB.emptySkus}
+                          </p>
+                        ) : (
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="border-b border-border text-left text-muted-foreground">
+                                <th className="py-2 pr-3 font-medium">
+                                  {t.secTB.colStyle}
+                                </th>
+                                <th className="py-2 px-2 font-medium">
+                                  {t.secTB.colColor}
+                                </th>
+                                <th className="py-2 px-2 font-medium">
+                                  {t.secTB.colMacro}
+                                </th>
+                                <th className="py-2 px-2 font-medium">
+                                  {t.secTB.colSubgroup}
+                                </th>
+                                <th className="py-2 px-2 text-right font-medium">
+                                  {t.secTB.colUnits}
+                                </th>
+                                <th className="py-2 px-2 text-right font-medium">
+                                  {t.secTB.colValue}
+                                </th>
+                                <th className="py-2 pl-2 font-medium">
+                                  {t.secTB.colStatusMatch}
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {filteredTopBottomSkus.slice(0, 100).map((item) => (
+                                <tr
+                                  key={item.skuKey}
+                                  className="border-b border-border/60 last:border-0 hover:bg-secondary/30"
+                                >
+                                  <td className="py-2 pr-3">
+                                    <div className="flex items-center gap-2.5">
+                                      <RemoteImage
+                                        src={item.image}
+                                        alt={item.styleName}
+                                        className="h-9 w-7 shrink-0 border border-border bg-background object-cover"
+                                      />
+                                      <div>
+                                        <p className="font-semibold text-[#1B2A4A]">
+                                          {item.styleName}
+                                        </p>
+                                        <p className="text-[11px] text-muted-foreground tabular-nums">
+                                          #{item.styleNumber}
+                                        </p>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-2 text-muted-foreground">
+                                    {item.colorName}
+                                  </td>
+                                  <td className="py-2 px-2">
+                                    <span
+                                      className={cn(
+                                        'inline-block border px-2 py-0.5 text-[11px] font-semibold',
+                                        item.macroAnalisi === 'TOP'
+                                          ? 'border-[#1B2A4A]/30 bg-[#1B2A4A]/10 text-[#1B2A4A]'
+                                          : item.macroAnalisi === 'BOTTOM'
+                                            ? 'border-[#9E7C38]/40 bg-[#FAF5EB] text-[#9E7C38]'
+                                            : 'border-border bg-secondary text-foreground',
+                                      )}
+                                    >
+                                      {item.macroAnalisi}
+                                    </span>
+                                  </td>
+                                  <td className="py-2 px-2 text-foreground">
+                                    {item.sottogruppo}
+                                  </td>
+                                  <td className="py-2 px-2 text-right font-semibold tabular-nums">
+                                    {item.units.toLocaleString(numLocale)}
+                                  </td>
+                                  <td className="py-2 px-2 text-right tabular-nums">
+                                    {formatEuro(item.value)}
+                                  </td>
+                                  <td className="py-2 pl-2 text-[11px] text-muted-foreground whitespace-nowrap">
+                                    {item.catalogMatched
+                                      ? t.secTB.matchedCatalog
+                                      : t.secTB.inferredRule}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="border border-border bg-card p-5 lg:col-span-4">
+                      <p className="eyebrow">
+                        {t.secTB.suggestionsTitle(
+                          topBottomAnalysis.recommendedPriorityMacro,
+                        )}
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {t.secTB.suggestionsSub}
+                      </p>
+
+                      {topBottomAnalysis.recommendedCatalogSkus.length === 0 ? (
+                        <p className="py-12 text-center text-xs text-muted-foreground">
+                          {t.secTB.emptySuggestions}
+                        </p>
+                      ) : (
+                        <div className="mt-4 space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                          {topBottomAnalysis.recommendedCatalogSkus.map((cand) => {
+                            const grBadge =
+                              cand.grList.length > 1
+                                ? `GR ${cand.grList.slice(0, 2).join(', ')}${cand.grList.length > 2 ? ` +${cand.grList.length - 2}` : ''}`
+                                : `GR ${cand.gr}`;
+                            const lookText =
+                              cand.completesLooks.length > 0
+                                ? t.secTB.suggestionCompletesLook(
+                                    cand.completesLooks.slice(0, 3).join(', '),
+                                  )
+                                : t.secTB.suggestionInLook(
+                                    cand.inLooks.slice(0, 3).join(', '),
+                                  );
+                            const statusLabel = cand.alreadyOrdered
+                              ? t.secTB.suggestionBadgeOrdered(cand.orderedUnits)
+                              : cand.completesLooks.length > 0
+                                ? t.secTB.suggestionBadgeNew
+                                : t.secTB.suggestionBadgeNewInGr;
+
+                            return (
+                              <div
+                                key={`${cand.joorStyleId}-${cand.colorDigits}-${cand.gr}`}
+                                className="flex items-start gap-3 border border-border/70 bg-background p-2.5 text-xs"
+                              >
+                                <RemoteImage
+                                  src={cand.image}
+                                  alt={cand.styleName}
+                                  className="h-14 w-10 shrink-0 border border-border bg-card object-cover"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="truncate font-semibold text-[#1B2A4A]">
+                                      {cand.styleName}
+                                    </p>
+                                    <span
+                                      className={cn(
+                                        'shrink-0 border px-1.5 py-0.5 text-[10px] font-semibold',
+                                        cand.macroAnalisi === 'TOP'
+                                          ? 'border-[#1B2A4A]/30 bg-[#1B2A4A]/10 text-[#1B2A4A]'
+                                          : 'border-[#9E7C38]/40 bg-[#FAF5EB] text-[#9E7C38]',
+                                      )}
+                                    >
+                                      {cand.macroAnalisi}
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums">
+                                    #{cand.styleNumber} · {cand.sottogruppo}
+                                    {cand.colorLabel && cand.colorLabel !== '—'
+                                      ? ` · ${cand.colorLabel}`
+                                      : ''}
+                                  </p>
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                    <span className="border border-[#1B2A4A]/20 bg-card px-1.5 py-0.5 text-[10px] font-semibold text-[#1B2A4A]">
+                                      {grBadge}
+                                    </span>
+                                    {lookText && (
+                                      <span className="text-[10px] font-medium text-[#1B2A4A]/85">
+                                        {lookText}
+                                      </span>
+                                    )}
+                                    <span
+                                      className={cn(
+                                        'ml-auto border px-1.5 py-0.5 text-[10px] font-medium',
+                                        cand.alreadyOrdered
+                                          ? 'border-border bg-secondary text-foreground'
+                                          : 'border-emerald-300 bg-emerald-50 text-emerald-800',
+                                      )}
+                                    >
+                                      {statusLabel}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </section>
+        )}
+
+        {/* ===================== SEZIONE C: MATRICE COLORE ===================== */}
         {activeTab === 'colors' && (
           <section className="mt-6 space-y-6">
             {/* Traffic Light Banner */}
@@ -3884,24 +4950,33 @@ export function ProductManagerModal({
           </section>
         )}
 
-        {/* Print-only Executive Companion Summary so Stampa prints complete diagnosis */}
+        {/* Print-only Companion Summary aligned to active tab */}
         <section className="hidden print:block mt-8 border-t border-border pt-6 space-y-4">
           <h2 className="font-display text-xl text-[#1B2A4A]">
             {t.printTitle(marketLabel)}
           </h2>
-          <p className="text-xs">
-            {t.printSummary(
-              sizeAnalysis.centralBandActualPct.toFixed(1),
-              sizeAnalysis.coreSizeActualPct.toFixed(1),
-              sizeAnalysis.coreSizeBenchmarkPct.toFixed(1),
-              colorAnalysis.carryOverPct.toFixed(1),
-              colorAnalysis.fashionPct.toFixed(1),
-              depthAnalysis.highRiskCount,
-              depthAnalysis.totalSkus,
-              cutPercent,
-              formatEuro(whatIf.freedBudget),
-            )}
-          </p>
+          {activeTab === 'topBottom' ? (
+            <div className="space-y-1 text-xs">
+              <p className="font-semibold">
+                {topBottomAnalysis.diagnosisTitle}
+              </p>
+              <p>{topBottomAnalysis.primaryActionText}</p>
+            </div>
+          ) : (
+            <p className="text-xs">
+              {t.printSummary(
+                sizeAnalysis.centralBandActualPct.toFixed(1),
+                sizeAnalysis.coreSizeActualPct.toFixed(1),
+                sizeAnalysis.coreSizeBenchmarkPct.toFixed(1),
+                colorAnalysis.carryOverPct.toFixed(1),
+                colorAnalysis.fashionPct.toFixed(1),
+                depthAnalysis.highRiskCount,
+                depthAnalysis.totalSkus,
+                cutPercent,
+                formatEuro(whatIf.freedBudget),
+              )}
+            </p>
+          )}
         </section>
       </div>
     </div>

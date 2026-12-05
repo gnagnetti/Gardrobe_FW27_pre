@@ -77,8 +77,8 @@ export function RankingTableModal({
             <thead>
               <tr className="border-b border-gold">
                 <th className="eyebrow w-14 py-2 text-left">Image</th>
-                {table.columns.map((col) => (
-                  <th key={col} className="eyebrow py-2 text-left">
+                {table.columns.map((col, idx) => (
+                  <th key={`${idx}-${col}`} className="eyebrow py-2 text-left">
                     {col}
                   </th>
                 ))}

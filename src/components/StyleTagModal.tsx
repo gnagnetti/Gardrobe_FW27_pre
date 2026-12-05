@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {toast} from 'sonner';
 import {extractUniqueStyleTags, rankStylesByTags} from '../lib/analysis';
 import {exportTableExcel, exportTablePdf} from '../lib/exporters';
@@ -34,6 +34,10 @@ export function StyleTagModal({
   );
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [showResults, setShowResults] = useState(false);
+
+  useEffect(() => {
+    if (!open) setShowResults(false);
+  }, [open]);
 
   const activeTags = useMemo(
     () => selectedTags.filter((t) => availableTags.includes(t)),
@@ -160,7 +164,7 @@ export function StyleTagModal({
       </Dialog>
 
       <Dialog
-        open={showResults}
+        open={open && showResults}
         onOpenChange={(nextOpen) => (!nextOpen ? handleCloseResults() : null)}
       >
         <DialogContent expandable className="flex flex-col gap-3 overflow-hidden">

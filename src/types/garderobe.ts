@@ -16,6 +16,8 @@ export interface RefRow {
   isAccessory: boolean;
   styleTag: string;
   drop?: string;
+  macroAnalisi?: string;
+  sottogruppo?: string;
 }
 
 export interface OrderRow {
@@ -36,6 +38,8 @@ export interface OrderRow {
   image: string;
   styleTag: string;
   drop?: string;
+  macroAnalisi?: string;
+  sottogruppo?: string;
   sizeUnits?: Record<string, number>;
 }
 

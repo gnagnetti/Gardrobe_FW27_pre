@@ -1,4 +1,15 @@
+import {analyzeCollection} from './analysis';
 import {resolveTruthItemPhoto} from './defaultItemPhotos';
+import {
+  CATALOG_BENCHMARK_COUNTS,
+  MACRO_ANALISI_CATALOG,
+  MACRO_ANALISI_ORDER,
+  normalizeMacroAnalisiValue,
+  RECOMMENDED_TOP_BOTTOM_RATIO_TARGET,
+  RECOMMENDED_TOP_BOTTOM_SKU_RATIO,
+  resolveMacroAnalisi,
+  type MacroAnalisiCategory,
+} from './macroAnalisiDb';
 import {cleanStr, parseNumericValue} from './parsers';
 import {
   PM_CATEGORY_LABELS,
@@ -1991,3 +2002,1020 @@ export function simulateLongTailReallocation(
     boostedIconics,
   };
 }
+
+export type TopBottomStatus = 'optimal' | 'top_heavy' | 'bottom_heavy' | 'missing';
+
+export interface MacroMixSummary {
+  macro: MacroAnalisiCategory | 'ALTRO';
+  label: string;
+  orderSkus: number;
+  orderSkuPct: number;
+  orderStyles: number;
+  orderUnits: number;
+  orderUnitsPct: number;
+  orderValue: number;
+  orderValuePct: number;
+  avgUnitsPerSku: number;
+  catalogSkus: number;
+  catalogSharePct: number;
+  assortmentCoveragePct: number;
+  skuShareDeltaPp: number;
+}
+
+export interface SubgroupMixItem {
+  sottogruppo: string;
+  macroAnalisi: MacroAnalisiCategory | 'ALTRO';
+  orderSkus: number;
+  orderUnits: number;
+  orderValue: number;
+  catalogSkus: number;
+  shareInsideMacroPct: number;
+  catalogShareInsideMacroPct: number;
+  coveragePct: number;
+}
+
+export interface TopBottomSkuItem {
+  skuKey: string;
+  styleNumber: string;
+  styleName: string;
+  colorName: string;
+  colorDigits: string;
+  macroAnalisi: MacroAnalisiCategory | 'ALTRO';
+  sottogruppo: string;
+  image: string;
+  gr: string;
+  units: number;
+  value: number;
+  catalogMatched: boolean;
+}
+
+export interface TopBottomCatalogSuggestion {
+  joorStyleId: string;
+  styleNumber: string;
+  styleName: string;
+  colorDigits: string;
+  colorLabel: string;
+  macroAnalisi: MacroAnalisiCategory;
+  sottogruppo: string;
+  image: string;
+  gr: string;
+  grList: string[];
+  completesLooks: string[];
+  inLooks: string[];
+  alreadyOrdered: boolean;
+  orderedUnits: number;
+  garderobeCompleteness: number;
+}
+
+export interface TopBottomRebalanceCalc {
+  addTarget: 'BOTTOM' | 'TOP' | 'NONE';
+  targetRatio: number;
+  currentRatio: number | null;
+  exactTargetCount: number;
+  xExact: number;
+  ceilAdd: number;
+  ceilNewTotal: number;
+  ceilNewRatio: number | null;
+  ceilDeltaFromTarget: number | null;
+  roundAdd: number;
+  roundNewTotal: number;
+  roundNewRatio: number | null;
+  roundDeltaFromTarget: number | null;
+  isOutsideCorridor: boolean;
+}
+
+export interface TopBottomRatioAnalysis {
+  orderTopSkus: number;
+  orderBottomSkus: number;
+  orderTopBottomSkuRatio: number | null;
+  targetRatioSku: number;
+  targetRatioDisplay: number;
+  catalogTopSkus: number;
+  catalogBottomSkus: number;
+  catalogTotalSkus: number;
+  deltaRatio: number | null;
+  deviationPct: number | null;
+  topStylesCount: number;
+  bottomStylesCount: number;
+  styleRatio: number | null;
+  topUnits: number;
+  bottomUnits: number;
+  unitsRatio: number | null;
+  topValue: number;
+  bottomValue: number;
+  valueRatio: number | null;
+  totalOrderedSkus: number;
+  totalOrderedUnits: number;
+  totalOrderedValue: number;
+  status: TopBottomStatus;
+  statusBadge: string;
+  diagnosisTitle: string;
+  diagnosisDetail: string;
+  idealBottomForCurrentTop: number;
+  bottomSkusDelta: number;
+  idealTopForCurrentBottom: number;
+  topSkusDelta: number;
+  rebalanceCalc: TopBottomRebalanceCalc;
+  primaryActionText: string;
+  macroBreakdown: MacroMixSummary[];
+  subgroups: SubgroupMixItem[];
+  topSubgroups: SubgroupMixItem[];
+  bottomSubgroups: SubgroupMixItem[];
+  orderedSkus: TopBottomSkuItem[];
+  recommendedCatalogSkus: TopBottomCatalogSuggestion[];
+  recommendedPriorityMacro: 'BOTTOM' | 'TOP' | 'BALANCED';
+}
+
+const MACRO_DISPLAY_LABELS: Record<
+  PmLang,
+  Record<MacroAnalisiCategory | 'ALTRO', string>
+> = {
+  it: {
+    TOP: 'TOP',
+    BOTTOM: 'BOTTOM',
+    'ABITI/TUTE': 'ABITI / TUTE',
+    OUTERWEAR: 'OUTERWEAR',
+    ACCESSORI: 'ACCESSORI',
+    CALZATURE: 'CALZATURE',
+    ALTRO: 'ALTRO / NON CLASS.',
+  },
+  en: {
+    TOP: 'TOP',
+    BOTTOM: 'BOTTOM',
+    'ABITI/TUTE': 'DRESSES / JUMPSUITS',
+    OUTERWEAR: 'OUTERWEAR',
+    ACCESSORI: 'ACCESSORIES',
+    CALZATURE: 'FOOTWEAR',
+    ALTRO: 'OTHER / UNCLASSIFIED',
+  },
+  ru: {
+    TOP: 'TOP (Верх)',
+    BOTTOM: 'BOTTOM (Низ)',
+    'ABITI/TUTE': 'ПЛАТЬЯ / КОМБ.',
+    OUTERWEAR: 'ВЕРХНЯЯ ОДЕЖДА',
+    ACCESSORI: 'АКСЕССУАРЫ',
+    CALZATURE: 'ОБУВЬ',
+    ALTRO: 'ПРОЧЕЕ',
+  },
+};
+
+function normalizeDigitsToken(raw: string): string {
+  return raw.replace(/\D/g, '').replace(/^0+/, '');
+}
+
+function buildCatalogSubgroupCounts(): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const entry of MACRO_ANALISI_CATALOG) {
+    const key = `${entry.macroAnalisi}||${entry.sottogruppo || entry.macroAnalisi}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  // Align duplicate row 22606867 (Mano I, Maglieria) so subgroup sum within TOP = 130
+  const maglieriaKey = 'TOP||Maglieria';
+  counts.set(maglieriaKey, (counts.get(maglieriaKey) ?? 0) + 1);
+  return counts;
+}
+
+const CATALOG_SUBGROUP_COUNTS = buildCatalogSubgroupCounts();
+
+export function analyzeTopBottomRatio(
+  orders: OrderRow[],
+  refRows: RefRow[],
+  lang: PmLang = 'it',
+  collectionAnalysis?: CollectionAnalysis,
+): TopBottomRatioAnalysis {
+  const refByKey = new Map<string, RefRow>();
+  const refByStyle = new Map<string, RefRow>();
+  for (const ref of refRows) {
+    if (ref.key && !refByKey.has(ref.key)) refByKey.set(ref.key, ref);
+    if (ref.styleNumber && !refByStyle.has(ref.styleNumber)) {
+      refByStyle.set(ref.styleNumber, ref);
+    }
+  }
+
+  const skuMap = new Map<
+    string,
+    TopBottomSkuItem & {styleGroupKey: string}
+  >();
+  const orderedCatalogSkuKeys = new Set<string>();
+  const orderedStyleNumbers = new Set<string>();
+
+  for (const o of orders) {
+    if (o.units <= 0 && o.value <= 0) continue;
+    const ref = refByKey.get(o.key) ?? refByStyle.get(o.styleNumber);
+    const styleName = o.styleName || ref?.model || o.styleNumber || 'SKU';
+    const colorName = o.colorName || ref?.colorCode || o.colorCode || 'Unico';
+    const styleId = (o.styleNumber || styleName).trim().toLowerCase();
+    const skuKey = `${styleId}||${colorName.trim().toLowerCase()}`;
+
+    const resolved = resolveMacroAnalisi({
+      explicitMacro: o.macroAnalisi || ref?.macroAnalisi,
+      explicitSub: o.sottogruppo || ref?.sottogruppo,
+      styleNumber: o.styleNumber || ref?.styleNumber,
+      rawStyleNumber: o.rawStyleNumber,
+      colorDigits: o.colorCode || ref?.rawColorCode,
+      altColorCode: o.altColorCode,
+      key: o.key || ref?.key,
+      styleName,
+      specifica: ref?.specifica,
+      category: o.category,
+      subcategory: o.subcategory,
+      isAccessory: ref?.isAccessory,
+    });
+
+    const normMacro = normalizeMacroAnalisiValue(resolved.macroAnalisi);
+    const macroAnalisi: MacroAnalisiCategory | 'ALTRO' =
+      MACRO_ANALISI_ORDER.includes(normMacro as MacroAnalisiCategory)
+        ? (normMacro as MacroAnalisiCategory)
+        : 'ALTRO';
+    const sottogruppo =
+      resolved.sottogruppo ||
+      (macroAnalisi === 'ALTRO' ? 'Altro' : macroAnalisi);
+
+    const styleNumClean = normalizeDigitsToken(
+      o.styleNumber || o.rawStyleNumber || ref?.styleNumber || '',
+    );
+    const colorDigitsClean = normalizeDigitsToken(
+      o.colorCode || o.altColorCode || ref?.rawColorCode || '',
+    );
+    if (styleNumClean) {
+      orderedStyleNumbers.add(styleNumClean);
+      if (colorDigitsClean) {
+        orderedCatalogSkuKeys.add(`${styleNumClean}|${colorDigitsClean}`);
+        if (colorDigitsClean.length <= 4) {
+          orderedCatalogSkuKeys.add(`${styleNumClean}|${colorDigitsClean}00000000`);
+        }
+      }
+    }
+
+    const truthImg = resolveTruthItemPhoto({
+      styleNumber: o.styleNumber || o.rawStyleNumber,
+      colorDigits: o.colorCode,
+      altColorCode: o.altColorCode,
+      key: o.key,
+      styleName,
+    });
+    const bestImg = truthImg || ref?.photo || o.image || '';
+
+    const existing = skuMap.get(skuKey);
+    if (existing) {
+      existing.units += o.units;
+      existing.value += o.value;
+      if (!existing.image && bestImg) existing.image = bestImg;
+      if (!existing.catalogMatched && resolved.catalogMatched) {
+        existing.catalogMatched = true;
+      }
+    } else {
+      skuMap.set(skuKey, {
+        skuKey,
+        styleGroupKey: styleId,
+        styleNumber: o.styleNumber || o.rawStyleNumber || ref?.styleNumber || '—',
+        styleName,
+        colorName,
+        colorDigits: o.colorCode || ref?.rawColorCode || '',
+        macroAnalisi,
+        sottogruppo,
+        image: bestImg,
+        gr: ref?.gr ?? '—',
+        units: o.units,
+        value: o.value,
+        catalogMatched: resolved.catalogMatched,
+      });
+    }
+  }
+
+  const orderedSkus: TopBottomSkuItem[] = [...skuMap.values()]
+    .map(({styleGroupKey: _sg, ...rest}) => rest)
+    .sort((a, b) => b.value - a.value || b.units - a.units);
+
+  const macroBuckets = new Map<
+    MacroAnalisiCategory | 'ALTRO',
+    {skus: number; styles: Set<string>; units: number; value: number}
+  >();
+  for (const cat of MACRO_ANALISI_ORDER) {
+    macroBuckets.set(cat, {skus: 0, styles: new Set(), units: 0, value: 0});
+  }
+
+  const subgroupOrderBuckets = new Map<
+    string,
+    {
+      macroAnalisi: MacroAnalisiCategory | 'ALTRO';
+      sottogruppo: string;
+      orderSkus: number;
+      orderUnits: number;
+      orderValue: number;
+    }
+  >();
+
+  for (const sku of [...skuMap.values()]) {
+    const mBucket = macroBuckets.get(sku.macroAnalisi) ?? {
+      skus: 0,
+      styles: new Set<string>(),
+      units: 0,
+      value: 0,
+    };
+    mBucket.skus += 1;
+    mBucket.styles.add(sku.styleGroupKey);
+    mBucket.units += sku.units;
+    mBucket.value += sku.value;
+    macroBuckets.set(sku.macroAnalisi, mBucket);
+
+    const sgKey = `${sku.macroAnalisi}||${sku.sottogruppo}`;
+    const sgBucket = subgroupOrderBuckets.get(sgKey) ?? {
+      macroAnalisi: sku.macroAnalisi,
+      sottogruppo: sku.sottogruppo,
+      orderSkus: 0,
+      orderUnits: 0,
+      orderValue: 0,
+    };
+    sgBucket.orderSkus += 1;
+    sgBucket.orderUnits += sku.units;
+    sgBucket.orderValue += sku.value;
+    subgroupOrderBuckets.set(sgKey, sgBucket);
+  }
+
+  const totalOrderedSkus = orderedSkus.length;
+  const totalOrderedUnits = orderedSkus.reduce((s, x) => s + x.units, 0);
+  const totalOrderedValue = orderedSkus.reduce((s, x) => s + x.value, 0);
+  const catalogTotalSkus = CATALOG_BENCHMARK_COUNTS.total;
+
+  const macroKeys: Array<MacroAnalisiCategory | 'ALTRO'> = [
+    ...MACRO_ANALISI_ORDER,
+    ...(macroBuckets.has('ALTRO') ? (['ALTRO'] as const) : []),
+  ];
+
+  const macroBreakdown: MacroMixSummary[] = macroKeys.map((macro) => {
+    const b = macroBuckets.get(macro) ?? {
+      skus: 0,
+      styles: new Set(),
+      units: 0,
+      value: 0,
+    };
+    const catCount =
+      macro === 'ALTRO' ? 0 : (CATALOG_BENCHMARK_COUNTS[macro] ?? 0);
+    const orderSkuPct =
+      totalOrderedSkus > 0 ? (b.skus / totalOrderedSkus) * 100 : 0;
+    const orderUnitsPct =
+      totalOrderedUnits > 0 ? (b.units / totalOrderedUnits) * 100 : 0;
+    const orderValuePct =
+      totalOrderedValue > 0 ? (b.value / totalOrderedValue) * 100 : 0;
+    const catalogSharePct =
+      catalogTotalSkus > 0 ? (catCount / catalogTotalSkus) * 100 : 0;
+    const assortmentCoveragePct =
+      catCount > 0 ? (b.skus / catCount) * 100 : 0;
+
+    return {
+      macro,
+      label: MACRO_DISPLAY_LABELS[lang][macro],
+      orderSkus: b.skus,
+      orderSkuPct: Number(orderSkuPct.toFixed(1)),
+      orderStyles: b.styles.size,
+      orderUnits: b.units,
+      orderUnitsPct: Number(orderUnitsPct.toFixed(1)),
+      orderValue: b.value,
+      orderValuePct: Number(orderValuePct.toFixed(1)),
+      avgUnitsPerSku: b.skus > 0 ? Number((b.units / b.skus).toFixed(1)) : 0,
+      catalogSkus: catCount,
+      catalogSharePct: Number(catalogSharePct.toFixed(1)),
+      assortmentCoveragePct: Number(assortmentCoveragePct.toFixed(1)),
+      skuShareDeltaPp: Number((orderSkuPct - catalogSharePct).toFixed(1)),
+    };
+  });
+
+  // Merge catalog subgroups & ordered subgroups
+  const allSubgroupKeys = new Set<string>([
+    ...CATALOG_SUBGROUP_COUNTS.keys(),
+    ...subgroupOrderBuckets.keys(),
+  ]);
+
+  const subgroups: SubgroupMixItem[] = [...allSubgroupKeys]
+    .map((key) => {
+      const [macroRaw, subName] = key.split('||');
+      const macroAnalisi = macroRaw as MacroAnalisiCategory | 'ALTRO';
+      const ord = subgroupOrderBuckets.get(key);
+      const orderSkus = ord?.orderSkus ?? 0;
+      const orderUnits = ord?.orderUnits ?? 0;
+      const orderValue = ord?.orderValue ?? 0;
+      const catalogSkus = CATALOG_SUBGROUP_COUNTS.get(key) ?? 0;
+      const macroOrdTotal = macroBuckets.get(macroAnalisi)?.skus ?? 0;
+      const macroCatTotal =
+        macroAnalisi === 'ALTRO'
+          ? 0
+          : (CATALOG_BENCHMARK_COUNTS[macroAnalisi] ?? 0);
+
+      return {
+        sottogruppo: subName,
+        macroAnalisi,
+        orderSkus,
+        orderUnits,
+        orderValue,
+        catalogSkus,
+        shareInsideMacroPct:
+          macroOrdTotal > 0
+            ? Number(((orderSkus / macroOrdTotal) * 100).toFixed(1))
+            : 0,
+        catalogShareInsideMacroPct:
+          macroCatTotal > 0
+            ? Number(((catalogSkus / macroCatTotal) * 100).toFixed(1))
+            : 0,
+        coveragePct:
+          catalogSkus > 0
+            ? Number(((orderSkus / catalogSkus) * 100).toFixed(1))
+            : 0,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.orderSkus - a.orderSkus ||
+        b.catalogSkus - a.catalogSkus ||
+        a.sottogruppo.localeCompare(b.sottogruppo),
+    );
+
+  const topSubgroups = subgroups.filter((s) => s.macroAnalisi === 'TOP');
+  const bottomSubgroups = subgroups.filter((s) => s.macroAnalisi === 'BOTTOM');
+
+  const topData = macroBuckets.get('TOP')!;
+  const bottomData = macroBuckets.get('BOTTOM')!;
+  const orderTopSkus = topData.skus;
+  const orderBottomSkus = bottomData.skus;
+  const topStylesCount = topData.styles.size;
+  const bottomStylesCount = bottomData.styles.size;
+  const topUnits = topData.units;
+  const bottomUnits = bottomData.units;
+  const topValue = topData.value;
+  const bottomValue = bottomData.value;
+
+  const orderTopBottomSkuRatio =
+    orderBottomSkus > 0
+      ? Number((orderTopSkus / orderBottomSkus).toFixed(2))
+      : null;
+  const styleRatio =
+    bottomStylesCount > 0
+      ? Number((topStylesCount / bottomStylesCount).toFixed(2))
+      : null;
+  const unitsRatio =
+    bottomUnits > 0 ? Number((topUnits / bottomUnits).toFixed(2)) : null;
+  const valueRatio =
+    bottomValue > 0 ? Number((topValue / bottomValue).toFixed(2)) : null;
+
+  const targetRatioDisplay = RECOMMENDED_TOP_BOTTOM_RATIO_TARGET; // 1.57
+  const targetRatioSku = RECOMMENDED_TOP_BOTTOM_RATIO_TARGET;
+  const rawRatioCurrent =
+    orderBottomSkus > 0 ? orderTopSkus / orderBottomSkus : null;
+  const deltaRatio =
+    rawRatioCurrent !== null
+      ? Number((rawRatioCurrent - targetRatioDisplay).toFixed(2))
+      : null;
+  const deviationPct =
+    rawRatioCurrent !== null
+      ? Number(
+          (
+            ((rawRatioCurrent - targetRatioDisplay) / targetRatioDisplay) *
+            100
+          ).toFixed(1),
+        )
+      : null;
+
+  let status: TopBottomStatus = 'optimal';
+  if (orderTopSkus === 0 && orderBottomSkus === 0) {
+    status = 'missing';
+  } else if (orderBottomSkus === 0 && orderTopSkus > 0) {
+    status = 'top_heavy';
+  } else if (orderTopSkus === 0 && orderBottomSkus > 0) {
+    status = 'bottom_heavy';
+  } else {
+    const rawRatio = orderTopSkus / orderBottomSkus;
+    if (rawRatio > targetRatioDisplay * 1.12) {
+      status = 'top_heavy';
+    } else if (rawRatio < targetRatioDisplay * 0.88) {
+      status = 'bottom_heavy';
+    } else {
+      status = 'optimal';
+    }
+  }
+
+  // Strictly additive formula against target = 1.57:
+  // If ratio > 1.57 (or bottom === 0): add BOTTOM SKUs -> x = (top / 1.57) - bottom
+  // If ratio < 1.57 (or top === 0): add TOP SKUs -> x = (bottom * 1.57) - top
+  let addTarget: 'BOTTOM' | 'TOP' | 'NONE' = 'NONE';
+  if (orderTopSkus === 0 && orderBottomSkus === 0) {
+    addTarget = 'NONE';
+  } else if (orderBottomSkus === 0 && orderTopSkus > 0) {
+    addTarget = 'BOTTOM';
+  } else if (orderTopSkus === 0 && orderBottomSkus > 0) {
+    addTarget = 'TOP';
+  } else if (rawRatioCurrent !== null) {
+    if (Math.abs(rawRatioCurrent - targetRatioDisplay) < 0.005) {
+      addTarget = 'NONE';
+    } else if (rawRatioCurrent > targetRatioDisplay) {
+      addTarget = 'BOTTOM';
+    } else {
+      addTarget = 'TOP';
+    }
+  }
+
+  let exactTargetCount = 0;
+  let xExact = 0;
+  let ceilAdd = 0;
+  let ceilNewTotal = 0;
+  let ceilNewRatio: number | null = rawRatioCurrent;
+  let ceilDeltaFromTarget: number | null = deltaRatio;
+  let roundAdd = 0;
+  let roundNewTotal = 0;
+  let roundNewRatio: number | null = rawRatioCurrent;
+  let roundDeltaFromTarget: number | null = deltaRatio;
+
+  if (addTarget === 'BOTTOM') {
+    exactTargetCount = orderTopSkus / targetRatioDisplay;
+    xExact = Math.max(0, exactTargetCount - orderBottomSkus);
+    ceilAdd = Math.max(1, Math.ceil(xExact));
+    ceilNewTotal = orderBottomSkus + ceilAdd;
+    ceilNewRatio = Number((orderTopSkus / ceilNewTotal).toFixed(2));
+    ceilDeltaFromTarget = Number((orderTopSkus / ceilNewTotal - targetRatioDisplay).toFixed(2));
+    roundAdd = Math.max(0, Math.round(xExact));
+    roundNewTotal = orderBottomSkus + roundAdd;
+    roundNewRatio =
+      roundNewTotal > 0 ? Number((orderTopSkus / roundNewTotal).toFixed(2)) : null;
+    roundDeltaFromTarget =
+      roundNewTotal > 0
+        ? Number((orderTopSkus / roundNewTotal - targetRatioDisplay).toFixed(2))
+        : null;
+  } else if (addTarget === 'TOP') {
+    exactTargetCount = orderBottomSkus * targetRatioDisplay;
+    xExact = Math.max(0, exactTargetCount - orderTopSkus);
+    ceilAdd = Math.max(1, Math.ceil(xExact));
+    ceilNewTotal = orderTopSkus + ceilAdd;
+    ceilNewRatio =
+      orderBottomSkus > 0
+        ? Number((ceilNewTotal / orderBottomSkus).toFixed(2))
+        : null;
+    ceilDeltaFromTarget =
+      orderBottomSkus > 0
+        ? Number((ceilNewTotal / orderBottomSkus - targetRatioDisplay).toFixed(2))
+        : null;
+    roundAdd = Math.max(0, Math.round(xExact));
+    roundNewTotal = orderTopSkus + roundAdd;
+    roundNewRatio =
+      orderBottomSkus > 0
+        ? Number((roundNewTotal / orderBottomSkus).toFixed(2))
+        : null;
+    roundDeltaFromTarget =
+      orderBottomSkus > 0
+        ? Number((roundNewTotal / orderBottomSkus - targetRatioDisplay).toFixed(2))
+        : null;
+  }
+
+  const rebalanceCalc: TopBottomRebalanceCalc = {
+    addTarget,
+    targetRatio: targetRatioDisplay,
+    currentRatio: orderTopBottomSkuRatio,
+    exactTargetCount: Number(exactTargetCount.toFixed(2)),
+    xExact: Number(xExact.toFixed(2)),
+    ceilAdd,
+    ceilNewTotal,
+    ceilNewRatio,
+    ceilDeltaFromTarget,
+    roundAdd,
+    roundNewTotal,
+    roundNewRatio,
+    roundDeltaFromTarget,
+    isOutsideCorridor: status === 'top_heavy' || status === 'bottom_heavy',
+  };
+
+  // Additive-only targets (never suggest trimming/removing SKUs)
+  const idealBottomForCurrentTop =
+    orderTopSkus > 0
+      ? Math.max(orderBottomSkus, Math.ceil(orderTopSkus / targetRatioDisplay))
+      : orderBottomSkus;
+  const bottomSkusDelta = Math.max(0, idealBottomForCurrentTop - orderBottomSkus);
+  const idealTopForCurrentBottom =
+    orderBottomSkus > 0
+      ? Math.max(orderTopSkus, Math.ceil(orderBottomSkus * targetRatioDisplay))
+      : orderTopSkus;
+  const topSkusDelta = Math.max(0, idealTopForCurrentBottom - orderTopSkus);
+
+  const copy = PM_COPY[lang].secTB;
+  const ratioStr =
+    orderTopBottomSkuRatio !== null
+      ? orderTopBottomSkuRatio.toFixed(2)
+      : copy.ratioNotAvail;
+
+  let statusBadge: string = copy.statusOptimal;
+  let diagnosisTitle = '';
+  let diagnosisDetail = '';
+  let primaryActionText = '';
+  let recommendedPriorityMacro: 'BOTTOM' | 'TOP' | 'BALANCED' = 'BALANCED';
+
+  if (status === 'missing') {
+    statusBadge = copy.statusMissing;
+    diagnosisTitle =
+      lang === 'en'
+        ? 'No TOP or BOTTOM SKUs in active order'
+        : lang === 'ru'
+          ? 'В активном заказе не обнаружены SKU TOP и BOTTOM'
+          : 'Nessuno SKU TOP o BOTTOM nell’ordine attivo';
+    diagnosisDetail =
+      lang === 'en'
+        ? 'Upload an order file to calculate the Top/Bottom SKU ratio against the 1.57 benchmark.'
+        : lang === 'ru'
+          ? 'Загрузите файл заказа для расчёта соотношения SKU Top/Bottom относительно ориентира 1,57.'
+          : 'Carica un file ordine per verificare il rapporto Top/Bottom rispetto al target 1,57.';
+    primaryActionText =
+      lang === 'en'
+        ? 'Target reference: 1.57 SKUs.'
+        : lang === 'ru'
+          ? 'Целевой ориентир: 1,57 SKU.'
+          : 'Target consigliato: 1,57 SKU.';
+  } else if (status === 'top_heavy') {
+    statusBadge = copy.statusTopHeavy;
+    recommendedPriorityMacro = 'BOTTOM';
+    const ceilRatioText =
+      ceilNewRatio !== null ? ceilNewRatio.toFixed(2) : ratioStr;
+    const roundExtra =
+      roundAdd > 0 && roundAdd !== ceilAdd && roundNewRatio !== null
+        ? lang === 'en'
+          ? ` (standard rounding: +${roundAdd} BOTTOM → ${roundNewTotal} total, ratio ${roundNewRatio.toFixed(2)})`
+          : lang === 'ru'
+            ? ` (стандартное округление: +${roundAdd} BOTTOM → всего ${roundNewTotal}, коэфф. ${roundNewRatio.toFixed(2)})`
+            : ` (arrotondamento standard: +${roundAdd} BOTTOM → ${roundNewTotal} totali, ratio ${roundNewRatio.toFixed(2)})`
+        : '';
+    diagnosisTitle =
+      lang === 'en'
+        ? orderBottomSkus === 0
+          ? `${orderTopSkus} TOP SKUs ordered with 0 BOTTOM SKUs`
+          : `Top/Bottom SKU ratio at ${ratioStr} (+${Math.abs(deviationPct ?? 0).toFixed(0)}% above target 1.57)`
+        : lang === 'ru'
+          ? orderBottomSkus === 0
+            ? `Заказано ${orderTopSkus} TOP SKU при 0 BOTTOM SKU`
+            : `Коэффициент Top/Bottom равен ${ratioStr} (+${Math.abs(deviationPct ?? 0).toFixed(0)}% выше цели 1,57)`
+          : orderBottomSkus === 0
+            ? `${orderTopSkus} TOP SKU ordinati con 0 BOTTOM SKU`
+            : `Rapporto Top/Bottom in SKU a ${ratioStr} (+${Math.abs(deviationPct ?? 0).toFixed(0)}% oltre il target 1,57)`;
+    diagnosisDetail =
+      lang === 'en'
+        ? `Assortment is skewed toward Upper-Body styles (${orderTopSkus} TOP vs ${orderBottomSkus} BOTTOM). Keeping TOP SKUs fixed, add BOTTOM SKUs to bring the ratio down to ≤ 1.57.`
+        : lang === 'ru'
+          ? `Ассортимент смещён в сторону верха (${orderTopSkus} TOP против ${orderBottomSkus} BOTTOM). Сохраняя TOP SKU, добавьте BOTTOM SKU для достижения коэффициента ≤ 1,57.`
+          : `L’assortimento è sbilanciato sui capi superiori (${orderTopSkus} TOP vs ${orderBottomSkus} BOTTOM). Mantenendo fisse le TOP SKU, occorre integrare nuove BOTTOM SKU per rientrare sotto 1,57.`;
+    primaryActionText =
+      lang === 'en'
+        ? `Keep ${orderTopSkus} TOP and add +${ceilAdd} BOTTOM SKUs (recommended ceiling → ${ceilNewTotal} BOTTOM total, new ratio ${ceilRatioText})${roundExtra}.`
+        : lang === 'ru'
+          ? `Сохраните ${orderTopSkus} TOP и добавьте +${ceilAdd} BOTTOM SKU (с запасом вверх → всего ${ceilNewTotal} BOTTOM, новый коэфф. ${ceilRatioText})${roundExtra}.`
+          : `Mantieni le ${orderTopSkus} TOP SKU e aggiungi +${ceilAdd} BOTTOM SKU (consigliata per eccesso → ${ceilNewTotal} BOTTOM totali, nuovo ratio ${ceilRatioText})${roundExtra}.`;
+  } else if (status === 'bottom_heavy') {
+    statusBadge = copy.statusBottomHeavy;
+    recommendedPriorityMacro = 'TOP';
+    const ceilRatioText =
+      ceilNewRatio !== null ? ceilNewRatio.toFixed(2) : ratioStr;
+    const roundExtra =
+      roundAdd > 0 && roundAdd !== ceilAdd && roundNewRatio !== null
+        ? lang === 'en'
+          ? ` (standard rounding: +${roundAdd} TOP → ${roundNewTotal} total, ratio ${roundNewRatio.toFixed(2)})`
+          : lang === 'ru'
+            ? ` (стандартное округление: +${roundAdd} TOP → всего ${roundNewTotal}, коэфф. ${roundNewRatio.toFixed(2)})`
+            : ` (arrotondamento standard: +${roundAdd} TOP → ${roundNewTotal} totali, ratio ${roundNewRatio.toFixed(2)})`
+        : '';
+    diagnosisTitle =
+      lang === 'en'
+        ? orderTopSkus === 0
+          ? `${orderBottomSkus} BOTTOM SKUs ordered with 0 TOP SKUs`
+          : `Top/Bottom SKU ratio at ${ratioStr} (below target 1.57)`
+        : lang === 'ru'
+          ? orderTopSkus === 0
+            ? `Заказано ${orderBottomSkus} BOTTOM SKU при 0 TOP SKU`
+            : `Коэффициент Top/Bottom равен ${ratioStr} (ниже цели 1,57)`
+          : orderTopSkus === 0
+            ? `${orderBottomSkus} BOTTOM SKU ordinati con 0 TOP SKU`
+            : `Rapporto Top/Bottom in SKU a ${ratioStr} (sotto il target 1,57)`;
+    diagnosisDetail =
+      lang === 'en'
+        ? `High Bottom breadth (${orderBottomSkus} BOTTOM vs ${orderTopSkus} TOP). Keeping BOTTOM SKUs fixed, add TOP SKUs to raise the ratio to ≥ 1.57.`
+        : lang === 'ru'
+          ? `Высокая доля низа (${orderBottomSkus} BOTTOM при ${orderTopSkus} TOP). Сохраняя BOTTOM SKU, добавьте TOP SKU для достижения коэффициента ≥ 1,57.`
+          : `Elevata ampiezza di Bottom (${orderBottomSkus} BOTTOM vs ${orderTopSkus} TOP). Mantenendo fisse le BOTTOM SKU, occorre aggiungere nuove TOP SKU per raggiungere 1,57.`;
+    primaryActionText =
+      lang === 'en'
+        ? `Keep ${orderBottomSkus} BOTTOM and add +${ceilAdd} TOP SKUs (recommended ceiling → ${ceilNewTotal} TOP total, new ratio ${ceilRatioText})${roundExtra}.`
+        : lang === 'ru'
+          ? `Сохраните ${orderBottomSkus} BOTTOM и добавьте +${ceilAdd} TOP SKU (с запасом вверх → всего ${ceilNewTotal} TOP, новый коэфф. ${ceilRatioText})${roundExtra}.`
+          : `Mantieni le ${orderBottomSkus} BOTTOM SKU e aggiungi +${ceilAdd} TOP SKU (consigliata per eccesso → ${ceilNewTotal} TOP totali, nuovo ratio ${ceilRatioText})${roundExtra}.`;
+  } else {
+    statusBadge = copy.statusOptimal;
+    recommendedPriorityMacro = 'BALANCED';
+    const diffText =
+      addTarget === 'NONE'
+        ? lang === 'en'
+          ? 'Exact SKU parity with target 1.57.'
+          : lang === 'ru'
+            ? 'Точное соответствие целевому ориентиру 1,57.'
+            : 'Allineamento pieno con il target consigliato 1,57.'
+        : addTarget === 'BOTTOM' && roundAdd >= 1
+          ? lang === 'en'
+            ? `Within optimal corridor (1.38–1.76). Optional fine-tuning: add +${ceilAdd} BOTTOM SKU (total ${ceilNewTotal} BOTTOM → ratio ${ceilNewRatio?.toFixed(2) ?? '1.57'}).`
+            : lang === 'ru'
+              ? `В оптимальном коридоре (1,38–1,76). Опционально: добавьте +${ceilAdd} BOTTOM SKU (итого ${ceilNewTotal} BOTTOM → коэфф. ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
+              : `In fascia ottimale (1,38–1,76). Eventuale fine-tuning additivo: aggiungi +${ceilAdd} BOTTOM SKU (totale ${ceilNewTotal} → ratio ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
+          : addTarget === 'TOP' && roundAdd >= 1
+            ? lang === 'en'
+              ? `Within optimal corridor (1.38–1.76). Optional fine-tuning: add +${ceilAdd} TOP SKU (total ${ceilNewTotal} TOP → ratio ${ceilNewRatio?.toFixed(2) ?? '1.57'}).`
+              : lang === 'ru'
+                ? `В оптимальном коридоре (1,38–1,76). Опционально: добавьте +${ceilAdd} TOP SKU (итого ${ceilNewTotal} TOP → коэфф. ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
+                : `In fascia ottimale (1,38–1,76). Eventuale fine-tuning additivo: aggiungi +${ceilAdd} TOP SKU (totale ${ceilNewTotal} → ratio ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
+            : lang === 'en'
+              ? `Balanced within optimal corridor (1.38–1.76); ${orderTopSkus}/${orderBottomSkus} is already the closest integer mix to 1.57.`
+              : lang === 'ru'
+                ? `Баланс в норме (1,38–1,76); пропорция ${orderTopSkus}/${orderBottomSkus} — ближайшее целое приближение к 1,57.`
+                : `Mix già nella fascia ottimale (1,38–1,76): ${orderTopSkus}/${orderBottomSkus} è già l’approssimazione intera più vicina a 1,57.`;
+
+    diagnosisTitle =
+      lang === 'en'
+        ? `Balanced mix: ${orderTopSkus} TOP / ${orderBottomSkus} BOTTOM = ${ratioStr} (target 1.57)`
+        : lang === 'ru'
+          ? `Сбалансированный микс: ${orderTopSkus} TOP / ${orderBottomSkus} BOTTOM = ${ratioStr} (цель 1,57)`
+          : `Mix bilanciato: ${orderTopSkus} TOP / ${orderBottomSkus} BOTTOM = ${ratioStr} (target 1,57)`;
+    diagnosisDetail =
+      lang === 'en'
+        ? 'Within the recommended ±12% merchandiser corridor (1.38–1.76) around target ratio 1.57.'
+        : lang === 'ru'
+          ? 'Внутри рекомендуемого коридора ±12% (1,38–1,76) относительно целевого коэффициента 1,57.'
+          : 'All’interno della fascia ottimale merchandiser (±12%: 1,38–1,76) rispetto al target consigliato 1,57.';
+    primaryActionText = diffText;
+  }
+
+  // Strict Merchandising Rule:
+  // Proposals MUST come exclusively from ORDERED Garderobes to complete looks
+  // (can be either new/missing SKUs or already-ordered SKUs inside those ordered Garderobes).
+  // Absolute prohibition on showing any TOP or BOTTOM not present in ordered Garderobes.
+  const effectiveCollection =
+    collectionAnalysis ??
+    (refRows.length > 0 && orders.length > 0
+      ? analyzeCollection(refRows, orders)
+      : null);
+
+  const orderedGarderobes = effectiveCollection
+    ? effectiveCollection.garderobes.filter(
+        (g) =>
+          g.units > 0 ||
+          g.looks.some((l) => l.units > 0 || l.items.some((it) => it.matched)),
+      )
+    : [];
+
+  const priorityFilterMacro: MacroAnalisiCategory | null =
+    recommendedPriorityMacro === 'BOTTOM'
+      ? 'BOTTOM'
+      : recommendedPriorityMacro === 'TOP'
+        ? 'TOP'
+        : null;
+
+  interface CandidateAcc {
+    joorStyleId: string;
+    styleNumber: string;
+    styleName: string;
+    colorDigits: string;
+    colorLabel: string;
+    macroAnalisi: MacroAnalisiCategory;
+    sottogruppo: string;
+    image: string;
+    bestGr: string;
+    bestGrCompleteness: number;
+    grSet: Set<string>;
+    completesActiveLooks: Set<string>;
+    completesAnyGrLooks: Set<string>;
+    inLooks: Set<string>;
+    alreadyOrdered: boolean;
+    orderedUnits: number;
+  }
+
+  const orderedGrCandidatesMap = new Map<string, CandidateAcc>();
+
+  for (const g of orderedGarderobes) {
+    for (const look of g.looks) {
+      const isLookStarted =
+        look.units > 0 || look.items.some((it) => it.matched);
+      for (const item of look.items) {
+        const resolvedItem = resolveMacroAnalisi({
+          explicitMacro: item.ref.macroAnalisi,
+          explicitSub: item.ref.sottogruppo,
+          styleNumber: item.ref.styleNumber || item.ref.rawStyleNumber,
+          rawStyleNumber: item.ref.rawStyleNumber,
+          colorDigits: item.ref.rawColorCode || item.ref.colorCode,
+          key: item.ref.key,
+          styleName: item.ref.model,
+          specifica: item.ref.specifica,
+          isAccessory: item.ref.isAccessory,
+        });
+        const normItemMacro = normalizeMacroAnalisiValue(
+          resolvedItem.macroAnalisi,
+        );
+        if (normItemMacro !== 'TOP' && normItemMacro !== 'BOTTOM') continue;
+        if (priorityFilterMacro && normItemMacro !== priorityFilterMacro) {
+          continue;
+        }
+
+        const styleClean = normalizeDigitsToken(
+          item.ref.styleNumber || item.ref.rawStyleNumber || '',
+        );
+        const colorClean = normalizeDigitsToken(
+          item.ref.rawColorCode || item.ref.colorCode || '',
+        );
+        const candKey =
+          styleClean && colorClean
+            ? `${styleClean}|${colorClean}`
+            : `${(item.ref.styleNumber || item.ref.model).trim().toLowerCase()}|${(item.ref.colorCode || item.ref.rawColorCode || '').trim().toLowerCase()}`;
+
+        const matchingOrderedSku = [...skuMap.values()].find(
+          (s) =>
+            (styleClean &&
+              normalizeDigitsToken(s.styleNumber) === styleClean &&
+              (!colorClean ||
+                normalizeDigitsToken(s.colorDigits) === colorClean)) ||
+            (s.styleName.trim().toLowerCase() ===
+              item.ref.model.trim().toLowerCase() &&
+              s.colorName.trim().toLowerCase() ===
+                item.ref.colorCode.trim().toLowerCase()),
+        );
+
+        const isAlreadyOrdered = Boolean(
+          item.matched ||
+            (styleClean &&
+              colorClean &&
+              orderedCatalogSkuKeys.has(`${styleClean}|${colorClean}`)) ||
+            matchingOrderedSku,
+        );
+
+        const img =
+          item.ref.photo ||
+          resolveTruthItemPhoto({
+            styleNumber: item.ref.styleNumber || item.ref.rawStyleNumber,
+            colorDigits: item.ref.rawColorCode || item.ref.colorCode,
+            key: item.ref.key,
+            styleName: item.ref.model,
+          }) ||
+          '';
+
+        const acc = orderedGrCandidatesMap.get(candKey) ?? {
+          joorStyleId: item.ref.key || `${item.ref.styleNumber}-${g.gr}`,
+          styleNumber: item.ref.styleNumber || item.ref.rawStyleNumber || '—',
+          styleName: item.ref.model || item.ref.styleNumber || 'SKU',
+          colorDigits: item.ref.rawColorCode || item.ref.colorCode || '',
+          colorLabel: item.ref.colorCode || item.ref.rawColorCode || '—',
+          macroAnalisi: normItemMacro,
+          sottogruppo: resolvedItem.sottogruppo || normItemMacro,
+          image: img,
+          bestGr: g.gr,
+          bestGrCompleteness: g.completeness,
+          grSet: new Set<string>(),
+          completesActiveLooks: new Set<string>(),
+          completesAnyGrLooks: new Set<string>(),
+          inLooks: new Set<string>(),
+          alreadyOrdered: isAlreadyOrdered,
+          orderedUnits: matchingOrderedSku?.units ?? item.units ?? 0,
+        };
+
+        acc.grSet.add(g.gr);
+        acc.inLooks.add(look.look);
+        if (!item.matched) {
+          acc.completesAnyGrLooks.add(look.look);
+          if (isLookStarted) {
+            acc.completesActiveLooks.add(look.look);
+          }
+        }
+        if (isAlreadyOrdered) {
+          acc.alreadyOrdered = true;
+          acc.orderedUnits = Math.max(
+            acc.orderedUnits,
+            matchingOrderedSku?.units ?? item.units ?? 0,
+          );
+        }
+        if (!acc.image && img) acc.image = img;
+        if (g.completeness > acc.bestGrCompleteness) {
+          acc.bestGr = g.gr;
+          acc.bestGrCompleteness = g.completeness;
+        }
+
+        orderedGrCandidatesMap.set(candKey, acc);
+      }
+    }
+  }
+
+  const candidateSortRank = (acc: CandidateAcc): number => {
+    if (!acc.alreadyOrdered && acc.completesActiveLooks.size > 0) return 0; // New item completing an active started look
+    if (!acc.alreadyOrdered && acc.completesAnyGrLooks.size > 0) return 1; // New item in ordered GR look
+    if (acc.alreadyOrdered && acc.completesActiveLooks.size > 0) return 2;
+    return 3; // Already ordered item inside an ordered Garderobe
+  };
+
+  const sortedOrderedGrCandidates = [...orderedGrCandidatesMap.values()].sort(
+    (a, b) => {
+      const rankDiff = candidateSortRank(a) - candidateSortRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      const actDiff = b.completesActiveLooks.size - a.completesActiveLooks.size;
+      if (actDiff !== 0) return actDiff;
+      const missDiff = b.completesAnyGrLooks.size - a.completesAnyGrLooks.size;
+      if (missDiff !== 0) return missDiff;
+      const compDiff = b.bestGrCompleteness - a.bestGrCompleteness;
+      if (Math.abs(compDiff) > 0.01) return compDiff;
+      const aHasImg = a.image ? 0 : 1;
+      const bHasImg = b.image ? 0 : 1;
+      if (aHasImg !== bHasImg) return aHasImg - bHasImg;
+      return a.styleName.localeCompare(b.styleName);
+    },
+  );
+
+  const toSuggestion = (acc: CandidateAcc): TopBottomCatalogSuggestion => {
+    const completesList =
+      acc.completesActiveLooks.size > 0
+        ? [...acc.completesActiveLooks]
+        : [...acc.completesAnyGrLooks];
+    completesList.sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+    const inLooksList = [...acc.inLooks].sort((a, b) =>
+      a.localeCompare(b, undefined, {numeric: true}),
+    );
+    const grList = [...acc.grSet].sort((a, b) =>
+      a.localeCompare(b, undefined, {numeric: true}),
+    );
+    return {
+      joorStyleId: acc.joorStyleId,
+      styleNumber: acc.styleNumber,
+      styleName: acc.styleName,
+      colorDigits: acc.colorDigits,
+      colorLabel: acc.colorLabel,
+      macroAnalisi: acc.macroAnalisi,
+      sottogruppo: acc.sottogruppo,
+      image: acc.image,
+      gr: acc.bestGr,
+      grList,
+      completesLooks: completesList,
+      inLooks: inLooksList,
+      alreadyOrdered: acc.alreadyOrdered,
+      orderedUnits: acc.orderedUnits,
+      garderobeCompleteness: Number(acc.bestGrCompleteness.toFixed(0)),
+    };
+  };
+
+  let recommendedCatalogSkus: TopBottomCatalogSuggestion[];
+  if (!priorityFilterMacro) {
+    const tops = sortedOrderedGrCandidates
+      .filter((c) => c.macroAnalisi === 'TOP')
+      .map(toSuggestion);
+    const bottoms = sortedOrderedGrCandidates
+      .filter((c) => c.macroAnalisi === 'BOTTOM')
+      .map(toSuggestion);
+    const mixed: TopBottomCatalogSuggestion[] = [];
+    let ti = 0;
+    let bi = 0;
+    while (mixed.length < 24 && (ti < tops.length || bi < bottoms.length)) {
+      if (ti < tops.length) mixed.push(tops[ti++]);
+      if (mixed.length < 24 && bi < bottoms.length) mixed.push(bottoms[bi++]);
+      if (mixed.length < 24 && ti < tops.length) mixed.push(tops[ti++]);
+    }
+    recommendedCatalogSkus = mixed;
+  } else {
+    recommendedCatalogSkus = sortedOrderedGrCandidates
+      .slice(0, 24)
+      .map(toSuggestion);
+  }
+
+  return {
+    orderTopSkus,
+    orderBottomSkus,
+    orderTopBottomSkuRatio,
+    targetRatioSku,
+    targetRatioDisplay,
+    catalogTopSkus: CATALOG_BENCHMARK_COUNTS.TOP,
+    catalogBottomSkus: CATALOG_BENCHMARK_COUNTS.BOTTOM,
+    catalogTotalSkus,
+    deltaRatio,
+    deviationPct,
+    topStylesCount,
+    bottomStylesCount,
+    styleRatio,
+    topUnits,
+    bottomUnits,
+    unitsRatio,
+    topValue,
+    bottomValue,
+    valueRatio,
+    totalOrderedSkus,
+    totalOrderedUnits,
+    totalOrderedValue,
+    status,
+    statusBadge,
+    diagnosisTitle,
+    diagnosisDetail,
+    idealBottomForCurrentTop,
+    bottomSkusDelta,
+    idealTopForCurrentBottom,
+    topSkusDelta,
+    rebalanceCalc,
+    primaryActionText,
+    macroBreakdown,
+    subgroups,
+    topSubgroups,
+    bottomSubgroups,
+    orderedSkus,
+    recommendedCatalogSkus,
+    recommendedPriorityMacro,
+  };
+}
+

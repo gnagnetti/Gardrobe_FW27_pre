@@ -855,6 +855,7 @@ export default function App() {
                   analysis,
                   filteredOrders,
                   'garderobe-analysis.xlsx',
+                  refRows,
                 ).catch((err) => {
                   console.error(err);
                   toast.error('Could not generate Excel workbook.');

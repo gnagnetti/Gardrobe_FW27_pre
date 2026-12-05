@@ -1337,12 +1337,13 @@ export function runOrderAudit(
   // Extract Anomalies directly from the active benchmark DB + matched order anomalies
   const anomalies: AuditAnomalyAlert[] = [];
   if (!isStandalone) {
-    for (const b of benchmarkRows) {
+    for (let bIdx = 0; bIdx < benchmarkRows.length; bIdx++) {
+      const b = benchmarkRows[bIdx];
       const azLow = b.azioneBuyer.toLowerCase();
       if (b.codiceNegozio.toUpperCase() === 'TRANSFER') {
         if (anomalies.filter((a) => a.kind === 'transfer').length < 6) {
           anomalies.push({
-            id: `b-${b.codiceNegozio}-${b.categoriaMerceologica}-${b.scalaTaglie}-${b.taglia}`,
+            id: `b-${bIdx}-${b.codiceNegozio}-${b.categoriaMerceologica}-${b.scalaTaglie}-${b.taglia}`,
             codiceNegozio: b.codiceNegozio,
             nomePuntoVendita: b.nomePuntoVendita,
             categoriaMerceologica: b.categoriaMerceologica,
@@ -1363,7 +1364,7 @@ export function runOrderAudit(
         }
       } else if (azLow.includes('verifica stock')) {
         anomalies.push({
-          id: `b-${b.codiceNegozio}-${b.categoriaMerceologica}-${b.scalaTaglie}-${b.taglia}`,
+          id: `b-${bIdx}-${b.codiceNegozio}-${b.categoriaMerceologica}-${b.scalaTaglie}-${b.taglia}`,
           codiceNegozio: b.codiceNegozio,
           nomePuntoVendita: b.nomePuntoVendita,
           categoriaMerceologica: b.categoriaMerceologica,
@@ -1387,7 +1388,7 @@ export function runOrderAudit(
         b.nuovaCurvaConsigliataPct >= 40
       ) {
         anomalies.push({
-          id: `b-${b.codiceNegozio}-${b.categoriaMerceologica}-${b.scalaTaglie}-${b.taglia}`,
+          id: `b-${bIdx}-${b.codiceNegozio}-${b.categoriaMerceologica}-${b.scalaTaglie}-${b.taglia}`,
           codiceNegozio: b.codiceNegozio,
           nomePuntoVendita: b.nomePuntoVendita,
           categoriaMerceologica: b.categoriaMerceologica,
@@ -1656,6 +1657,7 @@ export function exportAuditReportCsv(
   }
 
   const csvContent = `\uFEFF${lines.join('\r\n')}`;
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return;
   const blob = new Blob([csvContent], {type: 'text/csv;charset=utf-8;'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1923,6 +1925,7 @@ export async function exportAuditReportXlsx(
   }
 
   const buf = await wb.xlsx.writeBuffer();
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return;
   const blob = new Blob([buf], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });

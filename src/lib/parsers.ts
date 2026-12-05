@@ -10,6 +10,7 @@ import type {
 } from '../types/garderobe';
 import {expandScientificNotation, resolveTruthItemPhoto} from './defaultItemPhotos';
 import {DEFAULT_LOOK_PHOTOS} from './defaultLookPhotos';
+import {resolveMacroAnalisi} from './macroAnalisiDb';
 
 export const STORAGE_KEY = 'garderobe.reference.v1';
 
@@ -102,11 +103,25 @@ export function normalizeRefRows(rows: RefRow[]): RefRow[] {
       altColorCode: normalizeDigits(row.colorCode),
       styleName: row.model,
     });
+    const resolvedMacro = resolveMacroAnalisi({
+      explicitMacro: row.macroAnalisi,
+      explicitSub: row.sottogruppo,
+      styleNumber: row.styleNumber,
+      rawStyleNumber: row.rawStyleNumber,
+      colorDigits: row.key.split('|')[1] || row.rawColorCode,
+      altColorCode: normalizeDigits(row.colorCode),
+      key: row.key,
+      styleName: row.model,
+      specifica: row.specifica,
+      isAccessory: row.isAccessory,
+    });
     return {
       ...row,
       look,
       photo: truthPhoto || sanitizeImageUrl(row.photo),
       lookPhoto,
+      macroAnalisi: resolvedMacro.macroAnalisi || undefined,
+      sottogruppo: resolvedMacro.sottogruppo || undefined,
     };
   });
 }
@@ -272,6 +287,34 @@ export function parseReferenceCsv(csvText: string): RefRow[] {
       'Linea',
     ]);
 
+    const explicitMacro = pickField(row, [
+      'Macro Analisi',
+      'MacroAnalisi',
+      'macro_analisi',
+      'Macro',
+    ]);
+    const explicitSub = pickField(row, [
+      'Sottogruppo',
+      'sottogruppo',
+      'Subgroup',
+    ]);
+    const isAccessory = ACCESSORY_KEYWORDS.some((kw) =>
+      specifica.toLowerCase().includes(kw),
+    );
+    const resolvedMacro = resolveMacroAnalisi({
+      explicitMacro,
+      explicitSub,
+      joorStyleId: rawIdJoor && !rawIdJoor.includes('|') ? rawIdJoor : undefined,
+      styleNumber,
+      rawStyleNumber,
+      colorDigits,
+      altColorCode: rawColorCode,
+      key: `${styleNumber}|${colorDigits}`,
+      styleName: model,
+      specifica,
+      isAccessory,
+    });
+
     const resolvedLookPhoto =
       rawLookPhoto || (look ? DEFAULT_LOOK_PHOTOS[look] ?? '' : '');
 
@@ -288,11 +331,11 @@ export function parseReferenceCsv(csvText: string): RefRow[] {
       order: Number(pickField(row, ['ordinamento', 'Order', 'Ordinamento'])) || 99,
       photo,
       lookPhoto: resolvedLookPhoto,
-      isAccessory: ACCESSORY_KEYWORDS.some((kw) =>
-        specifica.toLowerCase().includes(kw),
-      ),
+      isAccessory,
       styleTag,
       drop: drop || undefined,
+      macroAnalisi: resolvedMacro.macroAnalisi || undefined,
+      sottogruppo: resolvedMacro.sottogruppo || undefined,
     });
   }
 
@@ -448,27 +491,72 @@ function extractUrlFromCell(
 
 let activeEmbeddedBlobUrls: string[] = [];
 
-export function revokeEmbeddedBlobUrls() {
-  for (const url of activeEmbeddedBlobUrls) {
+function revokeUrlList(urls: string[]) {
+  for (const url of urls) {
     try {
       URL.revokeObjectURL(url);
     } catch {
       // ignore
     }
   }
+}
+
+export function revokeEmbeddedBlobUrls() {
+  revokeUrlList(activeEmbeddedBlobUrls);
   activeEmbeddedBlobUrls = [];
+}
+
+function replaceActiveEmbeddedBlobUrls(nextUrls: string[]) {
+  revokeEmbeddedBlobUrls();
+  activeEmbeddedBlobUrls = nextUrls;
+}
+
+function extractHtmlTableRowImages(buffer: ArrayBuffer): Map<number, string> {
+  const byRow = new Map<number, string>();
+  try {
+    const headBytes = new Uint8Array(buffer.slice(0, 512));
+    const head = new TextDecoder('utf-8')
+      .decode(headBytes)
+      .replace(/^\uFEFF/, '')
+      .trimStart();
+    if (!head.startsWith('<')) return byRow;
+
+    const html = new TextDecoder('utf-8').decode(buffer);
+    const trMatches = html.match(/<tr\b[\s\S]*?<\/tr>/gi);
+    if (!trMatches) return byRow;
+
+    trMatches.forEach((trHtml, rowIdx) => {
+      const imgMatch = trHtml.match(
+        /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+      );
+      const rawSrc = imgMatch?.[1] ?? imgMatch?.[2] ?? imgMatch?.[3] ?? '';
+      if (!rawSrc) return;
+      const decoded = rawSrc
+        .replace(/&amp;/gi, '&')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/g, "'");
+      const clean = sanitizeImageUrl(decoded);
+      if (clean) {
+        byRow.set(rowIdx, clean);
+      }
+    });
+  } catch {
+    // ignore HTML fallback errors
+  }
+  return byRow;
 }
 
 async function extractEmbeddedRowImages(
   buffer: ArrayBuffer,
   imageColIdx: number,
   targetSheetName?: string,
-  preserveBlobUrls = false,
-): Promise<Map<number, string>> {
-  if (!preserveBlobUrls) {
-    revokeEmbeddedBlobUrls();
-  }
+): Promise<{byRow: Map<number, string>; createdUrls: string[]}> {
   const byRow = new Map<number, string>();
+  const createdUrls: string[] = [];
+  const headerBytes = new Uint8Array(buffer.slice(0, 2));
+  if (headerBytes[0] !== 0x50 || headerBytes[1] !== 0x4b) {
+    return {byRow, createdUrls};
+  }
   try {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buffer);
@@ -476,10 +564,10 @@ async function extractEmbeddedRowImages(
       (targetSheetName ? wb.getWorksheet(targetSheetName) : undefined) ??
       wb.worksheets.find((s) => s.name.trim().toLowerCase() === 'ag-grid') ??
       wb.worksheets[0];
-    if (!ws) return byRow;
+    if (!ws) return {byRow, createdUrls};
 
     const images = ws.getImages();
-    if (!images.length) return byRow;
+    if (!images.length) return {byRow, createdUrls};
 
     for (const img of images) {
       const tl = img.range?.tl as
@@ -509,7 +597,7 @@ async function extractEmbeddedRowImages(
           : new Uint8Array(media.buffer as Uint8Array);
       const blob = new Blob([bytes], {type: mime});
       const blobUrl = URL.createObjectURL(blob);
-      activeEmbeddedBlobUrls.push(blobUrl);
+      createdUrls.push(blobUrl);
 
       if (!byRow.has(rowIdx) || colIdx === imageColIdx) {
         byRow.set(rowIdx, blobUrl);
@@ -518,7 +606,7 @@ async function extractEmbeddedRowImages(
   } catch (err) {
     console.warn('[garderobe] Embedded image scan skipped:', err);
   }
-  return byRow;
+  return {byRow, createdUrls};
 }
 
 const ORDER_HEADER_KEYS = new Set([
@@ -756,6 +844,16 @@ function parseOrderMatrix(
       'Fit',
       'Linea',
     ]),
+    macroAnalisi: findHeaderIndex(headers, [
+      'Macro Analisi',
+      'MacroAnalisi',
+      'macro_analisi',
+    ]),
+    sottogruppo: findHeaderIndex(headers, [
+      'Sottogruppo',
+      'sottogruppo',
+      'Subgroup',
+    ]),
     size: findHeaderIndex(headers, [
       'Size',
       'Taglia',
@@ -766,9 +864,9 @@ function parseOrderMatrix(
     bulk: findHeaderIndex(headers, ['BULK', 'Bulk Qty', 'Bulk Units']),
   };
 
-  // Detect horizontal size matrix columns (38/40 XS · 42/44 S · 46 M · 48 L · 50 XL + footwear 35-41)
+  // Detect horizontal size matrix columns (38/40 XS · 42/44 S · 46 M · 48 L · 50 XL + combined + footwear 34-49)
   const SIZE_HEADER_RE =
-    /^(3[5-9]|4[012468]|5[02468]|60|38[-/]40|42[-/]44|xxs|xs|s|m|m\/l|ml|l|xl|xxl|xxxl|2xl|3xl|tu|os|u)$/i;
+    /^(3[4-9]|4[0-9]|5[02468]|60|38[-/]40|42[-/]44|xxs|xs|xs[-/]s|s|s[-/]m|m|m[-/]l|ml|l|l[-/]xl|xl|xl[-/]xxl|xxl|xxxl|2xl|3xl|tu|os|u|unica|one\s*size)$/i;
   const sizeCols: Array<{idx: number; label: string}> = [];
   headers.forEach((h, idx) => {
     const clean = cleanStr(h).replace(/^size\s*/i, '');
@@ -916,6 +1014,20 @@ function parseOrderMatrix(
     }
 
     const dropVal = cleanStr(readCell(i, col.drop, r));
+    const categoryVal = cleanStr(readCell(i, col.category, r)) || '—';
+    const subcategoryVal = cleanStr(readCell(i, col.subcategory, r)) || '—';
+    const resolvedMacro = resolveMacroAnalisi({
+      explicitMacro: cleanStr(readCell(i, col.macroAnalisi, r)),
+      explicitSub: cleanStr(readCell(i, col.sottogruppo, r)),
+      styleNumber,
+      rawStyleNumber,
+      colorDigits,
+      altColorCode,
+      key,
+      styleName,
+      category: categoryVal,
+      subcategory: subcategoryVal,
+    });
 
     rows.push({
       styleNumber,
@@ -929,12 +1041,14 @@ function parseOrderMatrix(
       value,
       origValue,
       retailer: cleanStr(readCell(i, col.retailer, r)) || sheetMeta.retailer || '—',
-      category: cleanStr(readCell(i, col.category, r)) || '—',
-      subcategory: cleanStr(readCell(i, col.subcategory, r)) || '—',
+      category: categoryVal,
+      subcategory: subcategoryVal,
       country: cleanStr(readCell(i, col.country, r)) || sheetMeta.country || '—',
       image,
       styleTag: cleanStr(readCell(i, col.styleTag, r)),
       drop: dropVal || undefined,
+      macroAnalisi: resolvedMacro.macroAnalisi || undefined,
+      sottogruppo: resolvedMacro.sottogruppo || undefined,
       sizeUnits,
     });
   }
@@ -1013,7 +1127,11 @@ function pickBestOrderSheetName(wb: XLSX.WorkBook): string | undefined {
 
 export async function parseOrderXlsx(
   buffer: ArrayBuffer,
-  options?: {fileName?: string; preserveBlobUrls?: boolean},
+  options?: {
+    fileName?: string;
+    preserveBlobUrls?: boolean;
+    blobUrlSink?: string[];
+  },
 ): Promise<{
   rows: OrderRow[];
   stats: OrderStats;
@@ -1048,15 +1166,39 @@ export async function parseOrderXlsx(
     'Image URL',
     'Picture',
   ]);
-  const embeddedByRow = await extractEmbeddedRowImages(
+  const {byRow: embeddedByRow, createdUrls} = await extractEmbeddedRowImages(
     buffer,
     imgColIdx,
     sheetName,
-    options?.preserveBlobUrls ?? false,
   );
-  return parseOrderMatrix(rawRows, sheet, embeddedByRow, rowOffset, {
-    fileName: options?.fileName,
-  });
+
+  if (embeddedByRow.size === 0) {
+    const htmlImgByRow = extractHtmlTableRowImages(buffer);
+    for (const [rIdx, url] of htmlImgByRow.entries()) {
+      embeddedByRow.set(rIdx, url);
+    }
+  }
+
+  let result: {rows: OrderRow[]; stats: OrderStats};
+  try {
+    result = parseOrderMatrix(rawRows, sheet, embeddedByRow, rowOffset, {
+      fileName: options?.fileName,
+    });
+  } catch (err) {
+    revokeUrlList(createdUrls);
+    throw err;
+  }
+
+  if (options?.preserveBlobUrls) {
+    if (options.blobUrlSink) {
+      options.blobUrlSink.push(...createdUrls);
+    } else {
+      activeEmbeddedBlobUrls.push(...createdUrls);
+    }
+  } else {
+    replaceActiveEmbeddedBlobUrls(createdUrls);
+  }
+  return result;
 }
 
 export function parseOrderCsv(
@@ -1066,9 +1208,6 @@ export function parseOrderCsv(
   rows: OrderRow[];
   stats: OrderStats;
 } {
-  if (!options?.preserveBlobUrls) {
-    revokeEmbeddedBlobUrls();
-  }
   const cleanedCsv = csvText.replace(/^\uFEFF/, '');
   const delimiter = detectCsvDelimiter(cleanedCsv);
   const parsed = Papa.parse<unknown[]>(cleanedCsv, {
@@ -1076,9 +1215,13 @@ export function parseOrderCsv(
     header: false,
     skipEmptyLines: false,
   });
-  return parseOrderMatrix(parsed.data ?? [], undefined, undefined, 0, {
+  const result = parseOrderMatrix(parsed.data ?? [], undefined, undefined, 0, {
     fileName: options?.fileName,
   });
+  if (!options?.preserveBlobUrls) {
+    revokeEmbeddedBlobUrls();
+  }
+  return result;
 }
 
 const PDF_COLOR_PARENS_RE =
@@ -1087,11 +1230,13 @@ const PDF_STYLE_NUM_RE = /\b(\d{5,7})\b/;
 const PDF_KNOWN_COLOR_START_RE =
   /\b(?:var\s+(?:fondo|toni|galles)|var|pasta\s+tartarugata|nero|neropanna|fumo|blu|avio|celeste|grigio|stone|opale|beige|cammello|panna|bianco|crema|caramello|cappuccino|champagne|margarina|tortora|marrone|fango|marmotta|tabacco|gianduia|caff[eè]|cioccolato|cacao|cuoio|fondente|bronzo|tortuga|verde|muschio|oliva|bordeaux|prugna|susina|ruggine|rosa|cipria|arancio|rosso|senape|giallo|pesca|geometrico|oro|nickel|platino)\b/i;
 
-export function parseOrderPdfLines(lines: string[]): {
+export function parseOrderPdfLines(
+  lines: string[],
+  options?: {preserveBlobUrls?: boolean},
+): {
   rows: OrderRow[];
   stats: OrderStats;
 } {
-  revokeEmbeddedBlobUrls();
   const rows: OrderRow[] = [];
   let fileRows = 0;
   let fileUnits = 0;
@@ -1243,6 +1388,16 @@ export function parseOrderPdfLines(lines: string[]): {
         fileUnits += units;
         fileValue += value;
 
+        const resolvedMacro = resolveMacroAnalisi({
+          styleNumber,
+          rawStyleNumber: normalizeAlphaNum(stNum),
+          colorDigits,
+          altColorCode: colorDigits,
+          key,
+          styleName: currentStyleName,
+          category: currentCategory,
+        });
+
         rows.push({
           styleNumber,
           rawStyleNumber: normalizeAlphaNum(stNum),
@@ -1260,6 +1415,8 @@ export function parseOrderPdfLines(lines: string[]): {
           country: currentCountry,
           image: truthImg,
           styleTag: '',
+          macroAnalisi: resolvedMacro.macroAnalisi || undefined,
+          sottogruppo: resolvedMacro.sottogruppo || undefined,
         });
       }
       continue;
@@ -1282,6 +1439,16 @@ export function parseOrderPdfLines(lines: string[]): {
       fileRows++;
       fileUnits += units;
       fileValue += value;
+
+      const resolvedMacro = resolveMacroAnalisi({
+        styleNumber,
+        rawStyleNumber: normalizeAlphaNum(currentStyleNumber),
+        colorDigits,
+        altColorCode: colorDigits,
+        key,
+        styleName: currentStyleName,
+        category: currentCategory,
+      });
 
       rows.push({
         styleNumber,
@@ -1306,6 +1473,8 @@ export function parseOrderPdfLines(lines: string[]): {
           styleName: currentStyleName,
         }),
         styleTag: '',
+        macroAnalisi: resolvedMacro.macroAnalisi || undefined,
+        sottogruppo: resolvedMacro.sottogruppo || undefined,
       });
     } else if (/^(?:Category|Categoria)\s*[:\-]\s*(.+)$/i.test(line)) {
       const catMatch = line.match(/^(?:Category|Categoria)\s*[:\-]\s*(.+)$/i);
@@ -1385,16 +1554,17 @@ export async function parseOrderPdf(buffer: ArrayBuffer): Promise<{
     }
   }
 
-  const result = parseOrderPdfLines(allLines);
+  const result = parseOrderPdfLines(allLines, {preserveBlobUrls: true});
   if (result.rows.length === 0) {
     throw new Error('Nessuna riga stile/colore JOOR trovata nel PDF.');
   }
+  revokeEmbeddedBlobUrls();
   return result;
 }
 
 export async function parseOrderFile(
   file: File,
-  options?: {preserveBlobUrls?: boolean},
+  options?: {preserveBlobUrls?: boolean; blobUrlSink?: string[]},
 ): Promise<{
   rows: OrderRow[];
   stats: OrderStats;
@@ -1403,6 +1573,7 @@ export async function parseOrderFile(
   const parseOpts = {
     fileName: file.name,
     preserveBlobUrls: options?.preserveBlobUrls ?? false,
+    blobUrlSink: options?.blobUrlSink,
   };
   if (lower.endsWith('.csv') || lower.endsWith('.txt') || lower.endsWith('.tsv')) {
     return parseOrderCsv(await file.text(), parseOpts);
@@ -1422,12 +1593,11 @@ export async function parseOrderXlsBatch(files: File[]): Promise<{
   if (!files.length) {
     throw new Error('Seleziona almeno un file ordine (.xls, .xlsx o .csv).');
   }
-  if (files.length > 3) {
-    throw new Error('Puoi caricare al massimo 3 file ordine alla volta.');
+  if (files.length > 4) {
+    throw new Error('Puoi caricare al massimo 4 file ordine alla volta.');
   }
 
-  revokeEmbeddedBlobUrls();
-
+  const batchBlobUrls: string[] = [];
   const mergedRows: OrderRow[] = [];
   const mergedStats: OrderStats = {
     fileRows: 0,
@@ -1437,27 +1607,37 @@ export async function parseOrderXlsBatch(files: File[]): Promise<{
   };
   const retailerSet = new Set<string>();
 
-  for (const file of files) {
-    let parsed: {rows: OrderRow[]; stats: OrderStats};
-    try {
-      parsed = await parseOrderFile(file, {preserveBlobUrls: true});
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Formato file non valido.';
-      throw new Error(`${file.name}: ${msg}`);
+  try {
+    for (const file of files) {
+      let parsed: {rows: OrderRow[]; stats: OrderStats};
+      try {
+        parsed = await parseOrderFile(file, {
+          preserveBlobUrls: true,
+          blobUrlSink: batchBlobUrls,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Formato file non valido.';
+        throw new Error(`${file.name}: ${msg}`);
+      }
+      if (parsed.rows.length === 0) {
+        throw new Error(`${file.name}: nessuna riga ordine valida trovata.`);
+      }
+      for (const row of parsed.rows) {
+        mergedRows.push(row);
+        const r = row.retailer?.trim();
+        if (r && r !== '—') retailerSet.add(r);
+      }
+      mergedStats.fileRows += parsed.stats.fileRows;
+      mergedStats.parsedRows += parsed.stats.parsedRows;
+      mergedStats.fileUnits += parsed.stats.fileUnits;
+      mergedStats.fileValue += parsed.stats.fileValue;
     }
-    if (parsed.rows.length === 0) {
-      throw new Error(`${file.name}: nessuna riga ordine valida trovata.`);
-    }
-    for (const row of parsed.rows) {
-      mergedRows.push(row);
-      const r = row.retailer?.trim();
-      if (r && r !== '—') retailerSet.add(r);
-    }
-    mergedStats.fileRows += parsed.stats.fileRows;
-    mergedStats.parsedRows += parsed.stats.parsedRows;
-    mergedStats.fileUnits += parsed.stats.fileUnits;
-    mergedStats.fileValue += parsed.stats.fileValue;
+  } catch (err) {
+    revokeUrlList(batchBlobUrls);
+    throw err;
   }
+
+  replaceActiveEmbeddedBlobUrls(batchBlobUrls);
 
   return {
     rows: mergedRows,

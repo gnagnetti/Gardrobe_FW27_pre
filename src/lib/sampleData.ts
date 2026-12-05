@@ -1,4 +1,5 @@
 import type {OrderRow, OrderStats, RefRow} from '../types/garderobe';
+import {resolveMacroAnalisi} from './macroAnalisiDb';
 
 const COAT_IMG = '/src/assets/images/sample_cashmere_coat_1795628138179.jpg';
 const GOWN_IMG = '/src/assets/images/sample_silk_gown_1795628138451.jpg';
@@ -273,12 +274,44 @@ export function createSampleDataset(): {
   const fileUnits = orders.reduce((s, o) => s + o.units, 0);
   const fileValue = orders.reduce((s, o) => s + o.value, 0);
 
+  const enrichedRefRows: RefRow[] = refRows.map((r) => {
+    const m = resolveMacroAnalisi({
+      styleNumber: r.styleNumber,
+      colorDigits: r.key.split('|')[1],
+      key: r.key,
+      styleName: r.model,
+      specifica: r.specifica,
+      isAccessory: r.isAccessory,
+    });
+    return {
+      ...r,
+      macroAnalisi: m.macroAnalisi || undefined,
+      sottogruppo: m.sottogruppo || undefined,
+    };
+  });
+
+  const enrichedOrders: OrderRow[] = orders.map((o) => {
+    const m = resolveMacroAnalisi({
+      styleNumber: o.styleNumber,
+      colorDigits: o.colorCode,
+      key: o.key,
+      styleName: o.styleName,
+      category: o.category,
+      subcategory: o.subcategory,
+    });
+    return {
+      ...o,
+      macroAnalisi: m.macroAnalisi || undefined,
+      sottogruppo: m.sottogruppo || undefined,
+    };
+  });
+
   return {
-    refRows,
-    orders,
+    refRows: enrichedRefRows,
+    orders: enrichedOrders,
     stats: {
-      fileRows: orders.length,
-      parsedRows: orders.length,
+      fileRows: enrichedOrders.length,
+      parsedRows: enrichedOrders.length,
       fileUnits,
       fileValue,
     },
