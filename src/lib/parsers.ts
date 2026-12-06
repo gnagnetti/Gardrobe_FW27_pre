@@ -13,6 +13,138 @@ import {DEFAULT_LOOK_PHOTOS} from './defaultLookPhotos';
 import {resolveMacroAnalisi} from './macroAnalisiDb';
 
 export const STORAGE_KEY = 'garderobe.reference.v1';
+export const REF_LOCK_STORAGE_KEY = 'garderobe.reference.locked.v1';
+
+const REF_IDB_NAME = 'garderobe-permanent-db';
+const REF_IDB_STORE = 'reference';
+const REF_IDB_KEY = 'rows';
+
+function openRefIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(REF_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(REF_IDB_STORE)) {
+          db.createObjectStore(REF_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function savePermanentReferenceRows(
+  rows: RefRow[],
+): Promise<boolean> {
+  let savedLocal = false;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+    savedLocal = true;
+  } catch {
+    // Fallback to IndexedDB when large CSV exceeds localStorage quota
+  }
+
+  let savedIdb = false;
+  const db = await openRefIdb();
+  if (db) {
+    savedIdb = await new Promise<boolean>((resolve) => {
+      try {
+        const tx = db.transaction(REF_IDB_STORE, 'readwrite');
+        tx.objectStore(REF_IDB_STORE).put(rows, REF_IDB_KEY);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      } finally {
+        db.close();
+      }
+    });
+  }
+
+  if (savedLocal || savedIdb) {
+    try {
+      localStorage.setItem(REF_LOCK_STORAGE_KEY, '1');
+    } catch {
+      // ignore
+    }
+    return true;
+  }
+  return false;
+}
+
+export async function loadPermanentReferenceRows(): Promise<{
+  locked: boolean;
+  rows: RefRow[];
+}> {
+  let locked = false;
+  try {
+    locked = localStorage.getItem(REF_LOCK_STORAGE_KEY) === '1';
+  } catch {
+    return {locked: false, rows: []};
+  }
+  if (!locked) return {locked: false, rows: []};
+
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed = normalizeRefRows(JSON.parse(saved) as RefRow[]);
+      if (parsed.length > 0) return {locked: true, rows: parsed};
+    }
+  } catch {
+    // try IndexedDB fallback
+  }
+
+  const db = await openRefIdb();
+  if (db) {
+    const idbRows = await new Promise<RefRow[] | null>((resolve) => {
+      try {
+        const tx = db.transaction(REF_IDB_STORE, 'readonly');
+        const req = tx.objectStore(REF_IDB_STORE).get(REF_IDB_KEY);
+        req.onsuccess = () =>
+          resolve(Array.isArray(req.result) ? (req.result as RefRow[]) : null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      } finally {
+        db.close();
+      }
+    });
+    if (idbRows && idbRows.length > 0) {
+      return {locked: true, rows: normalizeRefRows(idbRows)};
+    }
+  }
+
+  return {locked: true, rows: []};
+}
+
+export async function clearPermanentReferenceRows(): Promise<void> {
+  try {
+    localStorage.removeItem(REF_LOCK_STORAGE_KEY);
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  const db = await openRefIdb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(REF_IDB_STORE, 'readwrite');
+        tx.objectStore(REF_IDB_STORE).delete(REF_IDB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      } finally {
+        db.close();
+      }
+    });
+  }
+}
 
 const ACCESSORY_KEYWORDS = [
   'borsa',

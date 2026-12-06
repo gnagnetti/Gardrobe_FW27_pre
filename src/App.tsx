@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Briefcase} from 'lucide-react';
+import {Briefcase, Lock, LockOpen} from 'lucide-react';
 import {Toaster, toast} from 'sonner';
 import {GarderobeDetailModal} from './components/GarderobeDetailModal';
 import {ProductManagerModal} from './components/ProductManagerModal';
@@ -37,14 +37,15 @@ import {
 } from './lib/exporters';
 import {DEFAULT_LOOK_PHOTOS} from './lib/defaultLookPhotos';
 import {
-  STORAGE_KEY,
+  clearPermanentReferenceRows,
   formatEuro,
-  normalizeRefRows,
+  loadPermanentReferenceRows,
   parseOrderFile,
   parseOrderXlsBatch,
   parseReferenceCsv,
   revokeEmbeddedBlobUrls,
   sanitizeImageUrl,
+  savePermanentReferenceRows,
 } from './lib/parsers';
 import {createSampleDataset} from './lib/sampleData';
 import type {
@@ -91,20 +92,24 @@ export default function App() {
   const [customMappings, setCustomMappings] = useState<CustomMappingMap>({});
   const [lookPhotoOverrides, setLookPhotoOverrides] = useState<LookPhotoMap>({});
   const [isSampleMode, setIsSampleMode] = useState(false);
+  const [isRefLocked, setIsRefLocked] = useState(false);
+  const [refLockBusy, setRefLockBusy] = useState(false);
 
   const csvInputRef = useRef<HTMLInputElement>(null);
   const xlsxInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      try {
-        const parsed = normalizeRefRows(JSON.parse(saved) as RefRow[]);
-        setRefRows(parsed);
-      } catch {
-        localStorage.removeItem(STORAGE_KEY);
+    let cancelled = false;
+    void loadPermanentReferenceRows().then(({locked, rows}) => {
+      if (cancelled) return;
+      if (locked && rows.length > 0) {
+        setRefRows(rows);
+        setIsRefLocked(true);
+      } else if (locked && rows.length === 0) {
+        void clearPermanentReferenceRows();
+        setIsRefLocked(false);
       }
-    }
+    });
     const savedMappings = localStorage.getItem(MAPPINGS_STORAGE_KEY);
     if (savedMappings) {
       try {
@@ -127,6 +132,9 @@ export default function App() {
         localStorage.removeItem(LOOK_PHOTOS_STORAGE_KEY);
       }
     }
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const persistMappings = (next: CustomMappingMap) => {
@@ -260,6 +268,13 @@ export default function App() {
         : 'All markets');
 
   async function handleCsvUpload(file: File) {
+    if (isRefLocked) {
+      toast.info(
+        'Reference database bloccato. Deseleziona il lucchetto per cancellare i dati e caricarne altri.',
+      );
+      return;
+    }
+
     let parsed: RefRow[];
     try {
       parsed = parseReferenceCsv(await file.text());
@@ -282,12 +297,49 @@ export default function App() {
     setSelectedGarderobeGr(null);
     setActiveTable(null);
     setRefRows(parsed);
+    toast.success(
+      `Reference database loaded — ${parsed.length} rows. Premi il lucchetto per salvarlo permanentemente.`,
+    );
+  }
+
+  async function handleToggleRefLock() {
+    if (refLockBusy) return;
+    setRefLockBusy(true);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-    } catch {
-      toast.warning('Reference too large to persist on this device.');
+      if (isRefLocked) {
+        await clearPermanentReferenceRows();
+        setIsRefLocked(false);
+        setRefRows([]);
+        setSelectedGarderobeGr(null);
+        setActiveTable(null);
+        setIsSampleMode(false);
+        toast.info(
+          'Reference database sbloccato e cancellato. Puoi caricarne altri.',
+        );
+        return;
+      }
+
+      if (refRows.length === 0) {
+        toast.info(
+          'Carica prima un Reference Database (.csv) per salvarlo permanentemente.',
+        );
+        return;
+      }
+
+      const saved = await savePermanentReferenceRows(refRows);
+      if (!saved) {
+        toast.error(
+          'Impossibile salvare permanentemente il Reference Database su questo dispositivo.',
+        );
+        return;
+      }
+      setIsRefLocked(true);
+      toast.success(
+        `Reference database salvato permanentemente (${refRows.length} righe) e bloccato.`,
+      );
+    } finally {
+      setRefLockBusy(false);
     }
-    toast.success(`Reference database loaded — ${parsed.length} rows.`);
   }
 
   async function handleOrderUpload(file: File) {
@@ -344,13 +396,17 @@ export default function App() {
     setIsSampleMode(true);
     setSelectedGarderobeGr(null);
     setActiveTable(null);
-    setRefRows(sample.refRows);
+    if (!isRefLocked || refRows.length === 0) {
+      setRefRows(sample.refRows);
+    }
     setOrders(sample.orders);
     setOrderStats(sample.stats);
     setArea('all');
     setCountry(null);
     toast.success(
-      `Sample collection loaded — ${sample.refRows.length} index rows, ${sample.stats.fileUnits} pcs.`,
+      isRefLocked && refRows.length > 0
+        ? `Sample orders loaded — ${sample.stats.fileUnits} pcs (locked Reference database kept).`
+        : `Sample collection loaded — ${sample.refRows.length} index rows, ${sample.stats.fileUnits} pcs.`,
     );
   }
 
@@ -747,12 +803,40 @@ export default function App() {
         </p>
 
         <div className="mt-8 flex flex-wrap justify-center gap-3">
-          <Button
-            variant="outline"
-            onClick={() => csvInputRef.current?.click()}
-          >
-            Upload Reference Database (.csv)
-          </Button>
+          <div className="inline-flex items-center gap-1.5">
+            <Button
+              variant="outline"
+              disabled={isRefLocked}
+              onClick={() => csvInputRef.current?.click()}
+              title={
+                isRefLocked
+                  ? 'Reference Database bloccato. Deseleziona il lucchetto per caricarne altri.'
+                  : undefined
+              }
+            >
+              Upload Reference Database (.csv)
+            </Button>
+            <Button
+              type="button"
+              variant={isRefLocked ? 'default' : 'outline'}
+              aria-pressed={isRefLocked}
+              aria-label={
+                isRefLocked
+                  ? 'Sblocca e cancella Reference Database salvato'
+                  : 'Blocca e salva permanentemente Reference Database'
+              }
+              title={
+                isRefLocked
+                  ? 'Salvato permanentemente — deseleziona per cancellare i dati caricati e caricarne altri'
+                  : 'Salva permanentemente e blocca Reference Database'
+              }
+              disabled={refLockBusy}
+              className="w-9 px-0"
+              onClick={() => void handleToggleRefLock()}
+            >
+              {isRefLocked ? <Lock /> : <LockOpen />}
+            </Button>
+          </div>
           <Button onClick={() => xlsxInputRef.current?.click()}>
             Upload Production
           </Button>
@@ -767,7 +851,9 @@ export default function App() {
 
         <p className="mt-3 text-sm text-muted-foreground">
           {refRows.length
-            ? `Reference database active — ${refRows.length} rows stored on this device.`
+            ? isRefLocked
+              ? `Reference database locked & saved permanently — ${refRows.length} rows.`
+              : `Reference database loaded — ${refRows.length} rows (click lock to save permanently).`
             : 'No reference database yet.'}
         </p>
 
