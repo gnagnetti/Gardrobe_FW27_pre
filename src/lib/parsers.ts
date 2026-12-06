@@ -799,43 +799,314 @@ function extractRetailerFromFileName(fileName?: string): string {
   return '';
 }
 
+const CUSTOMER_NAME_LABELS_TIER1 = new Set([
+  'customer name',
+  'customer',
+  'client name',
+  'client',
+  'cliente',
+  'nome cliente',
+  'ragione sociale',
+  'company name',
+  'company',
+  'azienda',
+  'account name',
+  'account',
+  'retailer name',
+  'retailer',
+  'buyer name',
+  'buyer',
+  'store name',
+  'store',
+  'shop name',
+  'shop',
+  'business name',
+  'sold to',
+  'sold-to',
+  'sold to name',
+  'bill to',
+  'bill-to',
+  'billing name',
+  'ship to',
+  'ship-to',
+  'shipping name',
+  'nome punto vendita',
+  'punto vendita',
+  'customer details',
+  'customer detail',
+  'dettagli cliente',
+]);
+
+const CUSTOMER_NAME_LABELS_TIER2 = new Set([
+  'name',
+  'nome',
+  'denominazione',
+  'recipient',
+  'destinatario',
+]);
+
+const COUNTRY_META_LABELS = new Set([
+  'country',
+  'ship country',
+  'shipping country',
+  'billing country',
+  'bill country',
+  'customer country',
+  'client country',
+  'market',
+  'paese',
+  'nazione',
+  'area',
+]);
+
+const NON_CUSTOMER_VALUE_RE =
+  /^(?:n\/?a|na|none|null|undefined|true|false|yes|no|si|sì|[-—–_]+)$/i;
+
+const CUSTOMER_DETAILS_SECTION_RE =
+  /^(?:customer\s*details?|client\s*details?|buyer\s*details?|dettagli\s*client[ei])$/i;
+
+const KNOWN_META_FIELD_LABEL_RE =
+  /^(?:customer(?:\s+(?:details?|name|code|id|number|po))?|client(?:\s+(?:details?|name|code|id))?|buyer(?:\s+(?:details?|name))?|retailer(?:\s+name)?|company(?:\s+name)?|account(?:\s+(?:name|code|id))?|cliente|nome(?:\s+cliente)?|name|ragione\s+sociale|country|ship\s*country|shipping\s*country|billing\s*country|market|paese|nazione|area|address|city|state|zip|postal(?:\s*code)?|email|e-mail|phone|tel|telephone|fax|vat|p\.?\s*iva|tax\s*id|currency|valuta|start\s*ship|complete\s*ship|linesheet|season(?:\s*year)?|event|order(?:\s*(?:id|number|#))?|po(?:\s*(?:number|#))?|notes?|comments?)$/i;
+
+function isCustomerSectionHeading(label: string): boolean {
+  return CUSTOMER_DETAILS_SECTION_RE.test(label);
+}
+
+function isUsableCustomerValue(raw: string): boolean {
+  const s = raw.replace(/\s+/g, ' ').trim();
+  if (!s || NON_CUSTOMER_VALUE_RE.test(s)) return false;
+  if (KNOWN_META_FIELD_LABEL_RE.test(s.replace(/:$/, ''))) return false;
+  return true;
+}
+
+export function extractCustomerDetailsFromRows(
+  rawRows: unknown[][],
+  maxScanRows = rawRows.length,
+  options?: {isCustomerDetailsSheet?: boolean},
+): {retailer: string; country: string} {
+  let tier1Retailer = '';
+  let tier2Retailer = '';
+  let plainSectionRetailer = '';
+  let country = '';
+  let inCustomerSection = Boolean(options?.isCustomerDetailsSheet);
+  let sectionStartRow = inCustomerSection ? 0 : -1;
+
+  const limit = Math.min(rawRows.length, maxScanRows);
+  for (let r = 0; r < limit; r++) {
+    const row = rawRows[r] ?? [];
+    const nonEmptyCells: Array<{c: number; val: string}> = [];
+    for (let c = 0; c < row.length; c++) {
+      const val = cleanStr(row[c]);
+      if (val) nonEmptyCells.push({c, val});
+    }
+    if (nonEmptyCells.length === 0) continue;
+
+    let rowStartedSection = false;
+
+    for (let idx = 0; idx < nonEmptyCells.length; idx++) {
+      const {c, val} = nonEmptyCells[idx];
+
+      // Support single-cell "Label: Value" format inside metadata or Customer details
+      const inlineColon = val.match(/^([^:]{2,40}):\s*(.+)$/);
+      if (inlineColon) {
+        const inlineLabel = normalizeHeaderLabel(inlineColon[1]);
+        const inlineVal = inlineColon[2].trim();
+        if (isCustomerSectionHeading(inlineLabel)) {
+          inCustomerSection = true;
+          sectionStartRow = r;
+          rowStartedSection = true;
+          if (!tier1Retailer && isUsableCustomerValue(inlineVal)) {
+            tier1Retailer = inlineVal;
+          }
+          continue;
+        }
+        if (CUSTOMER_NAME_LABELS_TIER1.has(inlineLabel)) {
+          if (!tier1Retailer && isUsableCustomerValue(inlineVal)) {
+            tier1Retailer = inlineVal;
+          }
+          continue;
+        }
+        if (
+          (inCustomerSection || options?.isCustomerDetailsSheet) &&
+          CUSTOMER_NAME_LABELS_TIER2.has(inlineLabel)
+        ) {
+          if (!tier2Retailer && isUsableCustomerValue(inlineVal)) {
+            tier2Retailer = inlineVal;
+          }
+          continue;
+        }
+        if (COUNTRY_META_LABELS.has(inlineLabel)) {
+          if (!country && isUsableCustomerValue(inlineVal)) {
+            country = inlineVal;
+          }
+          continue;
+        }
+      }
+
+      const label = normalizeHeaderLabel(val).replace(/:$/, '');
+      if (!label) continue;
+
+      if (isCustomerSectionHeading(label)) {
+        inCustomerSection = true;
+        sectionStartRow = r;
+        rowStartedSection = true;
+        const nextInline = nonEmptyCells[idx + 1];
+        if (
+          nextInline &&
+          nextInline.c <= c + 4 &&
+          !tier1Retailer &&
+          isUsableCustomerValue(nextInline.val)
+        ) {
+          tier1Retailer = nextInline.val;
+        }
+        continue;
+      }
+
+      const pickNextRowValue = (): string => {
+        for (let k = idx + 1; k < nonEmptyCells.length; k++) {
+          if (nonEmptyCells[k].c > c + 5) break;
+          const candidate = nonEmptyCells[k].val;
+          if (isUsableCustomerValue(candidate)) return candidate;
+        }
+        return '';
+      };
+
+      // Key-Value match on same row
+      if (CUSTOMER_NAME_LABELS_TIER1.has(label)) {
+        const found = pickNextRowValue();
+        if (!tier1Retailer && found) {
+          tier1Retailer = found;
+          continue;
+        }
+        // Tabular header layout inside Customer details sheet (header on row r, value on row r+1)
+        if (!tier1Retailer && options?.isCustomerDetailsSheet && r + 1 < limit) {
+          const below = cleanStr((rawRows[r + 1] ?? [])[c]);
+          if (isUsableCustomerValue(below)) tier1Retailer = below;
+        }
+      } else if (
+        (inCustomerSection || options?.isCustomerDetailsSheet) &&
+        CUSTOMER_NAME_LABELS_TIER2.has(label)
+      ) {
+        const found = pickNextRowValue();
+        if (!tier2Retailer && found) {
+          tier2Retailer = found;
+          continue;
+        }
+        if (!tier2Retailer && options?.isCustomerDetailsSheet && r + 1 < limit) {
+          const below = cleanStr((rawRows[r + 1] ?? [])[c]);
+          if (isUsableCustomerValue(below)) tier2Retailer = below;
+        }
+      } else if (COUNTRY_META_LABELS.has(label)) {
+        const found = pickNextRowValue();
+        if (!country && found) {
+          country = found;
+          continue;
+        }
+        if (!country && options?.isCustomerDetailsSheet && r + 1 < limit) {
+          const below = cleanStr((rawRows[r + 1] ?? [])[c]);
+          if (isUsableCustomerValue(below)) country = below;
+        }
+      }
+    }
+
+    // Fallback: a single plain company name row immediately beneath "Customer details" heading
+    if (
+      !rowStartedSection &&
+      inCustomerSection &&
+      !plainSectionRetailer &&
+      sectionStartRow >= 0 &&
+      r <= sectionStartRow + 3 &&
+      nonEmptyCells.length === 1
+    ) {
+      const candidate = nonEmptyCells[0].val;
+      if (
+        isUsableCustomerValue(candidate) &&
+        !/@/.test(candidate) &&
+        !/^\+?\d[\d\s\-().]{4,}$/.test(candidate)
+      ) {
+        plainSectionRetailer = candidate;
+      }
+    }
+  }
+
+  return {
+    retailer: tier1Retailer || tier2Retailer || plainSectionRetailer,
+    country,
+  };
+}
+
+export function extractCustomerDetailsFromWorkbook(
+  wb: XLSX.WorkBook,
+): {retailer: string; country: string} {
+  const rankedSheets = wb.SheetNames
+    .map((name) => {
+      const norm = normalizeHeaderLabel(name);
+      let score = 0;
+      if (/^customer\s*details?$/.test(norm) || /^dettagli\s*client[ei]$/.test(norm)) {
+        score = 3;
+      } else if (
+        /customer|client\s*detail|buyer\s*detail|dettagli\s*client/.test(norm)
+      ) {
+        score = 2;
+      }
+      return {name, score};
+    })
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  let retailer = '';
+  let country = '';
+  for (const entry of rankedSheets) {
+    const sheet = wb.Sheets[entry.name];
+    if (!sheet) continue;
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: null,
+    });
+    const meta = extractCustomerDetailsFromRows(rows, rows.length, {
+      isCustomerDetailsSheet: true,
+    });
+    if (!retailer && meta.retailer) retailer = meta.retailer;
+    if (!country && meta.country) country = meta.country;
+    if (retailer && country) break;
+  }
+
+  return {retailer, country};
+}
+
 function extractOrderSheetMetadata(
   rawRows: unknown[][],
   headerRowIdx: number,
   fileName?: string,
+  workbookCustomerMeta?: {retailer: string; country: string},
 ): {retailer: string; country: string} {
-  let retailer = '';
-  let country = '';
+  const topMeta = extractCustomerDetailsFromRows(rawRows, headerRowIdx, {
+    isCustomerDetailsSheet: false,
+  });
 
-  for (let r = 0; r < headerRowIdx; r++) {
-    const row = rawRows[r] ?? [];
-    const label = normalizeHeaderLabel(String(row[0] ?? '')).replace(/:$/, '');
-    if (!label) continue;
-
-    const firstVal = () => {
-      const direct = cleanStr(row[1]);
-      if (direct) return direct;
-      for (let c = 2; c < Math.min(6, row.length); c++) {
-        const candidate = cleanStr(row[c]);
-        if (candidate) return candidate;
-      }
-      return '';
-    };
-
-    if (
-      !retailer &&
-      ['retailer', 'buyer', 'customer', 'account', 'account name', 'cliente'].includes(
-        label,
-      )
-    ) {
-      retailer = firstVal();
-    } else if (
-      !country &&
-      ['country', 'ship country', 'market', 'area', 'paese'].includes(label)
-    ) {
-      country = firstVal();
+  // Also scan bottom rows for a trailing "Customer details" block if top rows lacked retailer
+  let bottomMeta: {retailer: string; country: string} = {retailer: '', country: ''};
+  if (!workbookCustomerMeta?.retailer && !topMeta.retailer && rawRows.length > headerRowIdx + 1) {
+    const hasFooterCustomerSection = rawRows
+      .slice(headerRowIdx + 1)
+      .some((row) =>
+        (row ?? []).some((cell) =>
+          isCustomerSectionHeading(normalizeHeaderLabel(cleanStr(cell)).replace(/:$/, '')),
+        ),
+      );
+    if (hasFooterCustomerSection) {
+      bottomMeta = extractCustomerDetailsFromRows(
+        rawRows.slice(headerRowIdx + 1),
+        60,
+        {isCustomerDetailsSheet: false},
+      );
     }
   }
+
+  let retailer =
+    workbookCustomerMeta?.retailer || topMeta.retailer || bottomMeta.retailer;
+  const country =
+    workbookCustomerMeta?.country || topMeta.country || bottomMeta.country;
 
   if (!retailer) {
     retailer = extractRetailerFromFileName(fileName);
@@ -852,7 +1123,10 @@ function parseOrderMatrix(
   sheet?: XLSX.WorkSheet,
   embeddedByRow?: Map<number, string>,
   rowOffset = 0,
-  options?: {fileName?: string},
+  options?: {
+    fileName?: string;
+    workbookCustomerMeta?: {retailer: string; country: string};
+  },
 ): {
   rows: OrderRow[];
   stats: OrderStats;
@@ -863,6 +1137,7 @@ function parseOrderMatrix(
     rawRows,
     headerRowIdx,
     options?.fileName,
+    options?.workbookCustomerMeta,
   );
 
   const readCell = (rowIdx: number, colIdx: number, rowArr: unknown[]): unknown =>
@@ -957,7 +1232,24 @@ function parseOrderMatrix(
       ],
       valueColIdx >= 0 ? [valueColIdx] : [],
     ),
-    retailer: findHeaderIndex(headers, ['Retailer', 'Customer', 'Buyer']),
+    retailer: findHeaderIndex(headers, [
+      'Customer Name',
+      'Customer Details',
+      'Retailer',
+      'Customer',
+      'Buyer',
+      'Client Name',
+      'Client',
+      'Cliente',
+      'Nome Cliente',
+      'Company Name',
+      'Company',
+      'Account Name',
+      'Account',
+      'Ragione Sociale',
+      'Retailer Name',
+      'Buyer Name',
+    ]),
     category: findHeaderIndex(headers, ['Category', 'Category1', 'Specifica']),
     subcategory: findHeaderIndex(headers, ['Subcategory', 'Category2', 'Silhouette']),
     country: findHeaderIndex(headers, ['Country', 'Area']),
@@ -1274,6 +1566,7 @@ export async function parseOrderXlsx(
   }
 
   const wb = XLSX.read(buffer, {type: 'array'});
+  const workbookCustomerMeta = extractCustomerDetailsFromWorkbook(wb);
   const sheetName = pickBestOrderSheetName(wb);
   const sheet = sheetName ? wb.Sheets[sheetName] : undefined;
   if (!sheetName || !sheet) {
@@ -1315,6 +1608,7 @@ export async function parseOrderXlsx(
   try {
     result = parseOrderMatrix(rawRows, sheet, embeddedByRow, rowOffset, {
       fileName: options?.fileName,
+      workbookCustomerMeta,
     });
   } catch (err) {
     revokeUrlList(createdUrls);
@@ -1423,16 +1717,62 @@ export function parseOrderPdfLines(
     return {units, value};
   };
 
+  let inCustomerDetailsBlock = false;
+  let customerSectionLinesLeft = 0;
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].replace(/\t/g, '  ').trim();
-    if (!line) continue;
-
-    const retailerMatch = line.match(/^(?:Retailer|Buyer|Customer)\s*[:\-]\s*(.+)$/i);
-    if (retailerMatch) {
-      currentRetailer = retailerMatch[1].trim();
+    if (!line) {
+      inCustomerDetailsBlock = false;
       continue;
     }
-    const countryMatch = line.match(/^(?:Country|Area)\s*[:\-]\s*(.+)$/i);
+
+    const customerHeadingMatch = line.match(
+      /^(?:Customer\s*details?|Client\s*details?|Buyer\s*details?|Dettagli\s*client[ei])(?:\s*[:\-]\s*(.+))?$/i,
+    );
+    if (customerHeadingMatch) {
+      inCustomerDetailsBlock = true;
+      customerSectionLinesLeft = 8;
+      const inlineClient = customerHeadingMatch[1]?.trim();
+      if (inlineClient && isUsableCustomerValue(inlineClient)) {
+        currentRetailer = inlineClient;
+      }
+      continue;
+    }
+
+    const retailerMatch = line.match(
+      /^(?:Retailer(?:\s*Name)?|Buyer(?:\s*Name)?|Customer(?:\s*Name)?|Client(?:\s*Name)?|Company(?:\s*Name)?|Account(?:\s*Name)?|Ragione\s*Sociale|Cliente)\s*[:\-]\s*(.+)$/i,
+    );
+    if (retailerMatch) {
+      const val = retailerMatch[1].trim();
+      if (isUsableCustomerValue(val)) currentRetailer = val;
+      continue;
+    }
+
+    if (inCustomerDetailsBlock && customerSectionLinesLeft > 0) {
+      customerSectionLinesLeft--;
+      const genericNameMatch = line.match(/^(?:Name|Nome|Denominazione)\s*[:\-]\s*(.+)$/i);
+      if (genericNameMatch) {
+        const val = genericNameMatch[1].trim();
+        if (isUsableCustomerValue(val)) currentRetailer = val;
+        continue;
+      }
+      if (
+        currentRetailer === '—' &&
+        !line.includes(':') &&
+        !PDF_STYLE_NUM_RE.test(line) &&
+        !/@/.test(line) &&
+        !/^\+?\d[\d\s\-().]{4,}$/.test(line) &&
+        isUsableCustomerValue(line)
+      ) {
+        currentRetailer = line;
+        continue;
+      }
+    }
+
+    const countryMatch = line.match(
+      /^(?:Country|Ship\s*Country|Shipping\s*Country|Billing\s*Country|Area|Paese|Nazione)\s*[:\-]\s*(.+)$/i,
+    );
     if (countryMatch) {
       currentCountry = countryMatch[1].trim();
       continue;

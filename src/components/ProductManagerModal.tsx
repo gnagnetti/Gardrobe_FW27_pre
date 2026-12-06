@@ -2607,6 +2607,291 @@ export function ProductManagerModal({
                       )}
                     </div>
                   </div>
+
+                  {/* Detached Garderobe Blocks: Looks Breakdown (ordered by completeness) + Per-Garderobe Proposals */}
+                  {topBottomAnalysis.orderedGarderobeBlocks.length > 0 && (
+                    <div className="space-y-5">
+                      <div className="border-b border-border pb-2">
+                        <h2 className="font-display text-2xl text-[#1B2A4A]">
+                          {lang === 'en'
+                            ? `Garderobe Looks Breakdown & Rebalance Proposals (${topBottomAnalysis.orderedGarderobeBlocks.length})`
+                            : lang === 'ru'
+                              ? `Образы по Гардеробам и предложения по балансировке (${topBottomAnalysis.orderedGarderobeBlocks.length})`
+                              : `Look per Garderobe & Capi Proposti (${topBottomAnalysis.orderedGarderobeBlocks.length})`}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {lang === 'en'
+                            ? 'Ordered Garderobes sorted by completeness. Within each Garderobe, ordered looks appear first sorted by completeness, followed by remaining looks in collection file sequence. Proposed garments below indicate which looks they complete.'
+                            : lang === 'ru'
+                              ? 'Заказанные гардеробы отсортированы по полноте. Внутри каждого гардероба заказанные образы отсортированы по полноте, далее остальные в порядке коллекции. Ниже указаны предлагаемые модели и какие образы они дополняют.'
+                              : 'Garderobe ordinati per completezza. In ogni Garderobe i look ordinati sono disposti per completezza, seguiti dagli altri look nella sequenza del file collezione. Sotto ogni Garderobe compaiono i capi proposti con indicato quale look completano.'}
+                        </p>
+                      </div>
+
+                      {topBottomAnalysis.orderedGarderobeBlocks.map((blk) => (
+                        <div
+                          key={`tb-gr-block-${blk.gr}`}
+                          className="border border-[#B68D4C]/60 bg-card shadow-xs"
+                        >
+                          {/* Garderobe Header */}
+                          <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[#B68D4C]/40 bg-[#FAF5EB] px-5 py-3.5">
+                            <div className="flex items-baseline gap-3">
+                              <span className="h-3 w-1.5 bg-[#1B2A4A]" />
+                              <h3 className="font-display text-2xl text-[#1B2A4A]">
+                                Garderobe {blk.gr}
+                              </h3>
+                            </div>
+                            <div className="flex flex-wrap items-baseline gap-4 text-xs tabular-nums">
+                              <span className="font-semibold text-[#9E7C38]">
+                                {lang === 'en'
+                                  ? `Completeness: ${blk.completeness.toFixed(0)}%`
+                                  : lang === 'ru'
+                                    ? `Полнота: ${blk.completeness.toFixed(0)}%`
+                                    : `Completezza: ${blk.completeness.toFixed(0)}%`}
+                              </span>
+                              <span className="text-muted-foreground">
+                                {blk.orderedLooksCount}/{blk.totalLooks}{' '}
+                                {lang === 'en'
+                                  ? 'ordered looks'
+                                  : lang === 'ru'
+                                    ? 'заказ. образов'
+                                    : 'look ordinati'}{' '}
+                                · {blk.completeLooks}/{blk.totalLooks}{' '}
+                                {lang === 'en'
+                                  ? 'complete'
+                                  : lang === 'ru'
+                                    ? 'полных'
+                                    : 'completi'}{' '}
+                                · {blk.units.toLocaleString(numLocale)} {pcsUnit} ·{' '}
+                                {formatEuro(blk.value)}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Looks in GarderobeDetailModal Card Format */}
+                          <div className="divide-y divide-border px-5">
+                            {blk.orderedLooks.map((lk) => (
+                              <section
+                                key={`tb-gr-${blk.gr}-look-${lk.look}`}
+                                className="py-5"
+                              >
+                                <div className="flex flex-wrap items-baseline justify-between gap-3">
+                                  <div className="flex items-center gap-2.5">
+                                    <h4 className="font-display text-2xl text-foreground">
+                                      Look {lk.look}
+                                    </h4>
+                                    <span
+                                      className={cn(
+                                        'border px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase',
+                                        lk.isOrdered
+                                          ? lk.completeness >= 100
+                                            ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                            : 'border-[#B68D4C]/50 bg-[#FAF5EB] text-[#9E7C38]'
+                                          : 'border-border bg-secondary/50 text-muted-foreground',
+                                      )}
+                                    >
+                                      {lk.isOrdered
+                                        ? lk.completeness >= 100
+                                          ? lang === 'en'
+                                            ? 'Complete'
+                                            : 'Completo'
+                                          : lang === 'en'
+                                            ? 'Ordered (Partial)'
+                                            : 'Ordinato (Parz.)'
+                                        : lang === 'en'
+                                          ? 'Not ordered'
+                                          : 'Non ordinato'}
+                                    </span>
+                                  </div>
+                                  <div className="text-right tabular-nums">
+                                    <p
+                                      className={cn(
+                                        'font-display text-2xl',
+                                        lk.completeness >= 100
+                                          ? 'text-emerald-700'
+                                          : 'text-gold',
+                                      )}
+                                    >
+                                      {lk.completeness.toFixed(0)}%
+                                    </p>
+                                    <p className="eyebrow">
+                                      {lk.apparelMatched}/{lk.apparelTotal}{' '}
+                                      {lang === 'en' ? 'apparel' : 'capi'} ·{' '}
+                                      {lk.units} {pcsUnit} · €{' '}
+                                      {Math.round(lk.value).toLocaleString(numLocale)}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="mt-4 flex flex-wrap gap-3.5 pb-1">
+                                  {lk.fotolook ? (
+                                    <div className="w-28 shrink-0 sm:w-32">
+                                      <div className="relative">
+                                        <RemoteImage
+                                          src={lk.fotolook}
+                                          alt={`Look ${lk.look}`}
+                                          className="h-36 w-28 border border-gold sm:h-40 sm:w-32"
+                                        />
+                                        <span className="bg-gold text-cream absolute left-0 top-0 px-1.5 py-0.5 text-[0.55rem] tracking-[0.18em]">
+                                          LOOK {lk.look}
+                                        </span>
+                                      </div>
+                                      <p className="mt-1.5 truncate font-display text-sm">
+                                        Look {lk.look}
+                                      </p>
+                                      <p className="truncate text-[0.65rem] uppercase tracking-widest text-muted-foreground">
+                                        GR {lk.gr} · Fotolook
+                                      </p>
+                                    </div>
+                                  ) : null}
+
+                                  {lk.items.map((item, idx) => (
+                                    <div
+                                      key={`${lk.look}-${item.styleNumber}-${item.order}-${idx}`}
+                                      className="w-28 shrink-0 sm:w-32"
+                                    >
+                                      <div className="relative">
+                                        <RemoteImage
+                                          src={item.photo}
+                                          alt={item.model}
+                                          className={cn(
+                                            'h-36 w-28 border sm:h-40 sm:w-32',
+                                            item.matched
+                                              ? 'border-border'
+                                              : 'border-destructive',
+                                          )}
+                                        />
+                                        <span
+                                          className={cn(
+                                            'absolute left-0 top-0 px-1.5 py-0.5 text-[0.55rem] tracking-[0.18em]',
+                                            item.matched
+                                              ? 'bg-success text-cream'
+                                              : 'bg-destructive text-destructive-foreground',
+                                          )}
+                                        >
+                                          {item.matched ? 'MATCHED' : 'MISSING'}
+                                        </span>
+                                      </div>
+                                      <p className="mt-1.5 break-words font-display text-sm">
+                                        {[item.model, item.colorCode]
+                                          .filter(Boolean)
+                                          .join(' - ')}
+                                      </p>
+                                      <p className="text-[0.7rem] text-gold tabular-nums">
+                                        {item.units} {pcsUnit} · €{' '}
+                                        {Math.round(item.value).toLocaleString(
+                                          numLocale,
+                                        )}
+                                      </p>
+                                    </div>
+                                  ))}
+                                </div>
+
+                                {lk.missingLabels.length > 0 && (
+                                  <p className="mt-2 text-xs text-muted-foreground">
+                                    {lang === 'en'
+                                      ? 'Missing to complete: '
+                                      : 'Mancanti per completare: '}
+                                    {lk.missingLabels.join(', ')}
+                                  </p>
+                                )}
+                              </section>
+                            ))}
+                          </div>
+
+                          {/* Proposed Garments Strictly Integrating THIS Garderobe */}
+                          <div className="border-t border-[#B68D4C]/40 bg-[#FDFCF9] px-5 py-4">
+                            <p className="eyebrow text-[#1B2A4A]">
+                              {lang === 'en'
+                                ? `Proposed Garments for Garderobe ${blk.gr} (${blk.proposals.length})`
+                                : lang === 'ru'
+                                  ? `Предлагаемые модели для Гардероба ${blk.gr} (${blk.proposals.length})`
+                                  : `Capi Proposti per Garderobe ${blk.gr} (${blk.proposals.length})`}
+                            </p>
+
+                            {blk.proposals.length === 0 ? (
+                              <p className="mt-2 text-xs text-muted-foreground">
+                                {lang === 'en'
+                                  ? `No additional ${topBottomAnalysis.recommendedPriorityMacro === 'BALANCED' ? 'TOP/BOTTOM' : topBottomAnalysis.recommendedPriorityMacro} garments available in Garderobe ${blk.gr}.`
+                                  : `Nessun capo ${topBottomAnalysis.recommendedPriorityMacro === 'BALANCED' ? 'TOP/BOTTOM' : topBottomAnalysis.recommendedPriorityMacro} integrativo disponibile nel Garderobe ${blk.gr}.`}
+                              </p>
+                            ) : (
+                              <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                                {blk.proposals.map((prop) => (
+                                  <div
+                                    key={`prop-${blk.gr}-${prop.joorStyleId}-${prop.colorDigits}`}
+                                    className={cn(
+                                      'flex items-start gap-3 border p-3 text-xs',
+                                      prop.alreadyOrdered
+                                        ? 'border-border/80 bg-secondary/30'
+                                        : 'border-emerald-300/80 bg-background',
+                                    )}
+                                  >
+                                    <RemoteImage
+                                      src={prop.image}
+                                      alt={prop.styleName}
+                                      className="h-16 w-12 shrink-0 border border-border bg-card object-cover"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <p className="truncate font-semibold text-[#1B2A4A]">
+                                          {prop.styleName}
+                                        </p>
+                                        <span
+                                          className={cn(
+                                            'shrink-0 border px-1.5 py-0.5 text-[10px] font-semibold',
+                                            prop.macroAnalisi === 'TOP'
+                                              ? 'border-[#1B2A4A]/30 bg-[#1B2A4A]/10 text-[#1B2A4A]'
+                                              : 'border-[#9E7C38]/40 bg-[#FAF5EB] text-[#9E7C38]',
+                                          )}
+                                        >
+                                          {prop.macroAnalisi}
+                                        </span>
+                                      </div>
+                                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums">
+                                        #{prop.styleNumber} · {prop.sottogruppo}
+                                        {prop.colorLabel && prop.colorLabel !== '—'
+                                          ? ` · ${prop.colorLabel}`
+                                          : ''}
+                                      </p>
+                                      <p className="mt-1.5 text-[11px] font-semibold text-[#1B2A4A]">
+                                        {!prop.alreadyOrdered &&
+                                        prop.completesLooks.length > 0
+                                          ? lang === 'en'
+                                            ? `Completes Look: ${prop.completesLooks.join(', ')}`
+                                            : lang === 'ru'
+                                              ? `Дополняет образ: ${prop.completesLooks.join(', ')}`
+                                              : `Completa Look: ${prop.completesLooks.join(', ')}`
+                                          : lang === 'en'
+                                            ? `In Garderobe Look: ${prop.inLooks.join(', ')}`
+                                            : `Presente nei Look: ${prop.inLooks.join(', ')}`}
+                                      </p>
+                                      <div className="mt-1.5">
+                                        <span
+                                          className={cn(
+                                            'inline-block border px-1.5 py-0.5 text-[10px] font-medium',
+                                            prop.alreadyOrdered
+                                              ? 'border-border bg-secondary text-foreground'
+                                              : 'border-emerald-300 bg-emerald-50 text-emerald-800',
+                                          )}
+                                        >
+                                          {prop.alreadyOrdered
+                                            ? t.secTB.suggestionBadgeOrdered(
+                                                prop.orderedUnits,
+                                              )
+                                            : t.secTB.suggestionBadgeNew}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </>
               );
             })()}

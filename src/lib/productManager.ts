@@ -2068,6 +2068,19 @@ export interface TopBottomCatalogSuggestion {
   garderobeCompleteness: number;
 }
 
+export interface TopBottomOrderedLookItem {
+  model: string;
+  colorCode: string;
+  styleNumber: string;
+  photo: string;
+  matched: boolean;
+  units: number;
+  value: number;
+  specifica: string;
+  macroAnalisi?: string;
+  order: number;
+}
+
 export interface TopBottomOrderedLookThumb {
   look: string;
   gr: string;
@@ -2078,6 +2091,9 @@ export interface TopBottomOrderedLookThumb {
   units: number;
   value: number;
   isPartial: boolean;
+  isOrdered: boolean;
+  items: TopBottomOrderedLookItem[];
+  missingLabels: string[];
 }
 
 export interface TopBottomGarderobeProposal {
@@ -2100,6 +2116,7 @@ export interface TopBottomOrderedGarderobeBlock {
   gr: string;
   completeness: number;
   completeLooks: number;
+  orderedLooksCount: number;
   totalLooks: number;
   units: number;
   value: number;
@@ -2851,6 +2868,18 @@ export function analyzeTopBottomRatio(
   const orderedGrCandidatesMap = new Map<string, CandidateAcc>();
   const orderedGarderobeBlocks: TopBottomOrderedGarderobeBlock[] = [];
 
+  // Preserve exact look sequence from the attached Reference CSV file
+  const csvLookSeq = new Map<string, number>();
+  refRows.forEach((ref, idx) => {
+    if (!ref.look) return;
+    if (ref.gr && !csvLookSeq.has(`${ref.gr}|${ref.look}`)) {
+      csvLookSeq.set(`${ref.gr}|${ref.look}`, idx);
+    }
+    if (!csvLookSeq.has(ref.look)) {
+      csvLookSeq.set(ref.look, idx);
+    }
+  });
+
   const candidateSortRank = (acc: CandidateAcc): number => {
     if (!acc.alreadyOrdered && acc.completesActiveLooks.size > 0) return 0; // New item completing an active started look
     if (!acc.alreadyOrdered && acc.completesAnyGrLooks.size > 0) return 1; // New item in ordered GR look
@@ -2859,26 +2888,83 @@ export function analyzeTopBottomRatio(
   };
 
   for (const g of orderedGarderobes) {
-    const grOrderedLooks = g.looks
-      .filter(
-        (l) =>
-          l.units > 0 ||
-          l.items.some((it) => it.matched || it.units > 0),
-      )
-      .sort((a, b) => compareLooksForDisplay(a.look, b.look))
-      .map(
-        (l): TopBottomOrderedLookThumb => ({
+    const isLookOrderedFn = (l: (typeof g.looks)[number]) =>
+      l.units > 0 || l.items.some((it) => it.matched || it.units > 0);
+
+    const getLookSeq = (lookId: string): number =>
+      csvLookSeq.get(`${g.gr}|${lookId}`) ??
+      csvLookSeq.get(lookId) ??
+      Number.MAX_SAFE_INTEGER;
+
+    const orderedLooksCount = g.looks.filter(isLookOrderedFn).length;
+
+    const grOrderedLooks = [...g.looks]
+      .sort((a, b) => {
+        const aOrd = isLookOrderedFn(a) ? 1 : 0;
+        const bOrd = isLookOrderedFn(b) ? 1 : 0;
+        // Ordered looks first, sorted strictly by descending completeness
+        if (aOrd !== bOrd) return bOrd - aOrd;
+        if (aOrd === 1 && bOrd === 1) {
+          const compDiff = b.completeness - a.completeness;
+          if (Math.abs(compDiff) > 0.01) return compDiff;
+        }
+        // Tie-break (and non-ordered looks): exact sequence from attached CSV file
+        const seqDiff = getLookSeq(a.look) - getLookSeq(b.look);
+        if (seqDiff !== 0) return seqDiff;
+        return compareLooksForDisplay(a.look, b.look);
+      })
+      .map((l): TopBottomOrderedLookThumb => {
+        const isOrd = isLookOrderedFn(l);
+        const mappedItems: TopBottomOrderedLookItem[] = [...l.items]
+          .sort((ia, ib) => ia.ref.order - ib.ref.order)
+          .map((it) => {
+            const resolved = resolveMacroAnalisi({
+              explicitMacro: it.ref.macroAnalisi,
+              explicitSub: it.ref.sottogruppo,
+              styleNumber: it.ref.styleNumber || it.ref.rawStyleNumber,
+              rawStyleNumber: it.ref.rawStyleNumber,
+              colorDigits: it.ref.rawColorCode || it.ref.colorCode,
+              key: it.ref.key,
+              styleName: it.ref.model,
+              specifica: it.ref.specifica,
+              isAccessory: it.ref.isAccessory,
+            });
+            const normM = normalizeMacroAnalisiValue(resolved.macroAnalisi);
+            return {
+              model: it.ref.model,
+              colorCode: it.ref.colorCode,
+              styleNumber: it.ref.styleNumber || it.ref.rawStyleNumber || '',
+              photo: it.ref.photo,
+              matched: it.matched,
+              units: it.units,
+              value: it.value,
+              specifica: it.ref.specifica,
+              macroAnalisi: normM || undefined,
+              order: it.ref.order,
+            };
+          });
+        return {
           look: l.look,
           gr: g.gr,
-          fotolook: l.fotolook || l.lookPhoto || '',
+          fotolook:
+            l.fotolook ||
+            l.lookPhoto ||
+            l.items.find((i) => i.matched && i.ref.photo)?.ref.photo ||
+            l.items.find((i) => i.ref.photo)?.ref.photo ||
+            '',
           completeness: l.completeness,
           apparelMatched: l.apparelMatched,
           apparelTotal: l.apparelTotal,
           units: l.units,
           value: l.value,
-          isPartial: l.completeness < 100,
-        }),
-      );
+          isPartial: isOrd && l.completeness < 100,
+          isOrdered: isOrd,
+          items: mappedItems,
+          missingLabels: l.missing.map((m) =>
+            [m.ref.model, m.ref.colorCode].filter(Boolean).join(' - '),
+          ),
+        };
+      });
 
     const perGrMap = new Map<string, CandidateAcc>();
 
@@ -3028,11 +3114,14 @@ export function analyzeTopBottomRatio(
     });
 
     const grProposals: TopBottomGarderobeProposal[] = sortedPerGr.map((acc) => {
-      const completesList =
-        acc.completesActiveLooks.size > 0
-          ? [...acc.completesActiveLooks]
-          : [...acc.completesAnyGrLooks];
-      completesList.sort((a, b) => compareLooksForDisplay(a, b));
+      const activeSet = acc.completesActiveLooks;
+      const activeList = [...activeSet].sort((a, b) =>
+        compareLooksForDisplay(a, b),
+      );
+      const otherIncompleteList = [...acc.completesAnyGrLooks]
+        .filter((lk) => !activeSet.has(lk))
+        .sort((a, b) => compareLooksForDisplay(a, b));
+      const completesList = [...activeList, ...otherIncompleteList];
       const inLooksList = [...acc.inLooks].sort((a, b) =>
         compareLooksForDisplay(a, b),
       );
@@ -3057,6 +3146,7 @@ export function analyzeTopBottomRatio(
       gr: g.gr,
       completeness: g.completeness,
       completeLooks: g.completeLooks,
+      orderedLooksCount,
       totalLooks: g.looks.length,
       units: g.units,
       value: g.value,

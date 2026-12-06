@@ -205,9 +205,9 @@ export default function App() {
   const loadedRetailersSummary = useMemo(() => {
     if (orders.length === 0) return '';
     if (loadedRetailers.length > 8) return 'More than 8 orders';
-    if (loadedRetailers.length === 1) return `Retailer: ${loadedRetailers[0]}`;
+    if (loadedRetailers.length === 1) return `Customer: ${loadedRetailers[0]}`;
     if (loadedRetailers.length > 1) {
-      return `Retailers: ${loadedRetailers.join(' · ')}`;
+      return `Customers: ${loadedRetailers.join(' · ')}`;
     }
     return '';
   }, [orders.length, loadedRetailers]);
@@ -364,8 +364,18 @@ export default function App() {
     setOrderStats(parsed.stats);
     setArea('all');
     setCountry(null);
+    const loadedClients = Array.from(
+      new Set(
+        parsed.rows
+          .map((r) => r.retailer?.trim())
+          .filter((r): r is string => Boolean(r) && r !== '—'),
+      ),
+    );
+    const clientNotice = loadedClients.length
+      ? ` · Customer: ${loadedClients.join(', ')}`
+      : '';
     toast.success(
-      `Order loaded — ${parsed.rows.length} rows, ${parsed.stats.fileUnits} pcs.`,
+      `Order loaded — ${parsed.rows.length} rows, ${parsed.stats.fileUnits} pcs${clientNotice}.`,
     );
   }
 

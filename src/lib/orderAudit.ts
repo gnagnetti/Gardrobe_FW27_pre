@@ -1,7 +1,12 @@
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
-import {cleanStr, parseNumericValue} from './parsers';
+import {
+  cleanStr,
+  extractCustomerDetailsFromRows,
+  extractCustomerDetailsFromWorkbook,
+  parseNumericValue,
+} from './parsers';
 import type {PmLang} from './pmI18n';
 import type {
   AuditAnalysisResult,
@@ -345,11 +350,22 @@ export async function parseAuditOrderFile(
   const ext = file.name.toLowerCase();
   let records: Array<Record<string, unknown>> = [];
 
+  let fallbackCustomerName = '';
+
   if (ext.endsWith('.csv') || ext.endsWith('.txt')) {
     const text = (await file.text()).replace(/^\uFEFF/, '');
     const firstLine = text.split(/\r?\n/)[0] ?? '';
     const delimiter =
       firstLine.split(';').length >= firstLine.split(',').length ? ';' : ',';
+    const rawGrid = Papa.parse<unknown[]>(text, {
+      header: false,
+      delimiter,
+      skipEmptyLines: false,
+    }).data;
+    fallbackCustomerName = extractCustomerDetailsFromRows(
+      rawGrid ?? [],
+      Math.min(35, (rawGrid ?? []).length),
+    ).retailer;
     const parsed = Papa.parse<Record<string, unknown>>(text, {
       header: true,
       delimiter,
@@ -359,10 +375,23 @@ export async function parseAuditOrderFile(
   } else if (ext.endsWith('.xlsx') || ext.endsWith('.xls')) {
     const buf = await file.arrayBuffer();
     const wb = XLSX.read(buf, {type: 'array'});
-    const sheetName = wb.SheetNames[0];
+    fallbackCustomerName = extractCustomerDetailsFromWorkbook(wb).retailer;
+    const sheetName =
+      wb.SheetNames.find((s) => !/customer\s*details?/i.test(s.trim())) ??
+      wb.SheetNames[0];
     const sheet = sheetName ? wb.Sheets[sheetName] : undefined;
     if (!sheetName || !sheet) {
       throw new Error('File ordine Excel senza fogli.');
+    }
+    if (!fallbackCustomerName) {
+      const sheetGrid = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: null,
+      });
+      fallbackCustomerName = extractCustomerDetailsFromRows(
+        sheetGrid,
+        Math.min(35, sheetGrid.length),
+      ).retailer;
     }
     records = readXlsxSheetToRecords(sheet, [
       'categoria_merceologica',
@@ -402,9 +431,23 @@ export async function parseAuditOrderFile(
     'negozio',
     'retailer',
     'punto_vendita',
+    'customer_name',
+    'customer_details',
     'customer',
+    'client',
+    'cliente',
+    'ragione_sociale',
   ]);
-  const storeNameKey = pickKey(['nome_punto_vendita', 'store_name', 'retailer']);
+  const storeNameKey = pickKey([
+    'nome_punto_vendita',
+    'store_name',
+    'customer_name',
+    'customer_details',
+    'retailer',
+    'customer',
+    'cliente',
+    'ragione_sociale',
+  ]);
   const catKey = pickKey([
     'categoria_merceologica',
     'categoria',
@@ -444,9 +487,10 @@ export async function parseAuditOrderFile(
     const rawQty = parseDecimalIt(rec[qtyKey]);
     if (rawQty === null || rawQty <= 0) continue;
 
+    const defaultCustomer = fallbackCustomerName || 'CONSOLIDATO';
     const codiceNegozio = storeKey
-      ? cleanStr(rec[storeKey]) || 'CONSOLIDATO'
-      : 'CONSOLIDATO';
+      ? cleanStr(rec[storeKey]) || defaultCustomer
+      : defaultCustomer;
     const nomePuntoVendita = storeNameKey
       ? cleanStr(rec[storeNameKey]) || codiceNegozio
       : codiceNegozio;

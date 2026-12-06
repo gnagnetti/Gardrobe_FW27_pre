@@ -289,7 +289,7 @@ async function fetchImageAsset(src: string): Promise<CachedImage> {
     if (directLocal.asset) return directLocal.asset;
   }
   const proxied = getDisplayImageUrl(src);
-  const fromProxy = await fetchBlobAsCachedImage(proxied, alias, 8000);
+  const fromProxy = await fetchBlobAsCachedImage(proxied, alias, 4500);
   if (fromProxy.asset) return fromProxy.asset;
   // Only fall back to direct fetch if the proxy route itself is missing (404/network failure),
   // avoiding redundant CORS errors or double timeouts when upstream already failed.
@@ -297,13 +297,13 @@ async function fetchImageAsset(src: string): Promise<CachedImage> {
     proxied !== src &&
     (fromProxy.httpStatus === null || fromProxy.httpStatus === 404)
   ) {
-    const fromDirect = await fetchBlobAsCachedImage(src, alias, 3000);
+    const fromDirect = await fetchBlobAsCachedImage(src, alias, 2500);
     if (fromDirect.asset) return fromDirect.asset;
   }
   return PLACEHOLDER_IMAGE;
 }
 
-async function preloadImageAssets(urls: string[], concurrency = 6): Promise<void> {
+async function preloadImageAssets(urls: string[], concurrency = 10): Promise<void> {
   if (urls.length === 0) return;
   let cursor = 0;
   const workerCount = Math.min(concurrency, urls.length);
@@ -1988,17 +1988,20 @@ async function renderTopBottomGarderobeBlocks(opts: {
   let y = opts.y;
   if (blocks.length === 0) return y;
 
-  // Preload all unique look figurino (fotolook) and proposal garment images
+  // Preload all look figurini, look item photos, and proposal garment images
   const urlsToLoad = new Set<string>();
   for (const blk of blocks) {
     for (const lk of blk.orderedLooks) {
       if (lk.fotolook) urlsToLoad.add(lk.fotolook);
+      for (const it of lk.items) {
+        if (it.photo) urlsToLoad.add(it.photo);
+      }
     }
     for (const prop of blk.proposals) {
       if (prop.image) urlsToLoad.add(prop.image);
     }
   }
-  await preloadImageAssets([...urlsToLoad], 6);
+  await preloadImageAssets([...urlsToLoad], 12);
 
   const drawContinuationHeader = (gr: string, completeness: number, suffix: string) => {
     doc.setFillColor(247, 243, 235);
@@ -2032,7 +2035,7 @@ async function renderTopBottomGarderobeBlocks(opts: {
   };
 
   // Section header
-  y = checkSpace(y, 68);
+  y = checkSpace(y, 72);
   y += 2;
   doc.setFont('times', 'bold');
   doc.setFontSize(11.5);
@@ -2040,8 +2043,8 @@ async function renderTopBottomGarderobeBlocks(opts: {
   doc.text(
     pdfSafe(
       pdfLang === 'en'
-        ? `Ordered Looks by Garderobe & Integration Proposals (${priorityMacro})`
-        : `Figurini Ordinati per Garderobe & Proposte di Integrazione (${priorityMacro})`,
+        ? `Garderobe Looks Breakdown & Integration Proposals (${priorityMacro})`
+        : `Look per Garderobe & Proposte di Integrazione (${priorityMacro})`,
     ),
     14,
     y,
@@ -2056,25 +2059,32 @@ async function renderTopBottomGarderobeBlocks(opts: {
   doc.setTextColor(...MUTED_RGB);
   const introText =
     pdfLang === 'en'
-      ? 'Garderobes sorted from highest to lowest completeness (including partial looks). Proposals underneath each block strictly belong to that Garderobe; already-ordered SKUs are never shown as new buys.'
-      : 'Garderobe ordinati dal piu completo al meno completo (inclusi look parziali). Sotto ciascun blocco compaiono esclusivamente le proposte integrative di quel Garderobe; i capi gia ordinati non sono presentati come nuovi acquisti.';
+      ? 'Ordered Garderobes sorted by completeness. Within each Garderobe, ordered looks are sorted by completeness followed by remaining looks in collection sequence (items shown with MATCHED/MISSING status). Proposals underneath specify which looks they complete.'
+      : 'Garderobe ordinati per completezza. In ogni Garderobe i look ordinati sono disposti per completezza seguiti dagli altri look nella sequenza del file collezione (capi MATCHED/MISSING in sequenza). Sotto compaiono i capi proposti con il look che completano.';
   const introLines = doc.splitTextToSize(pdfSafe(introText), 182) as string[];
   doc.text(introLines, 14, y);
   y += introLines.length * 3.6 + 3;
 
-  const figW = 33.2;
-  const figH = 42;
-  const figStepX = 37.2; // 5 per row: 14 + 4*37.2 + 33.2 = 196
-  const figRowStepY = 52;
+  // Match GarderobeDetail / exportGarderobePdf 6-card-per-row format cleanly within 14..196mm
+  const cardW = 27.5;
+  const cardH = 34.5;
+  const stepX = 30.8; // 14 + 5*30.8 + 27.5 = 195.5 <= 196
+  const rowStepY = 48.5;
 
   const propW = 89.5;
-  const propGapX = 3; // 2 per row: 89.5 + 3 + 89.5 = 182
-  const propH = 22.5;
-  const propRowStepY = 25;
+  const propGapX = 3; // 89.5 + 3 + 89.5 = 182
+  const propH = 24;
+  const propRowStepY = 26.5;
 
   for (const blk of blocks) {
-    // Keep Garderobe block header attached to at least one figurino row (or empty state)
-    const minBlockStartH = blk.orderedLooks.length > 0 ? 12 + figRowStepY : 28;
+    const firstLook = blk.orderedLooks[0];
+    const firstCards = firstLook
+      ? (firstLook.fotolook ? 1 : 0) + firstLook.items.length
+      : 0;
+    const firstRows = Math.max(1, Math.ceil(firstCards / 6));
+    const minBlockStartH = firstLook
+      ? Math.min(230, 13 + 12 + firstRows * rowStepY)
+      : 28;
     y = checkSpace(y, minBlockStartH);
 
     // Detached Garderobe Block Header Card
@@ -2116,22 +2126,27 @@ async function renderTopBottomGarderobeBlocks(opts: {
     doc.text(
       pdfSafe(
         pdfLang === 'en'
-          ? `${blk.orderedLooks.length}/${blk.totalLooks} ordered looks · ${blk.units.toLocaleString('en-US')} pcs`
-          : `${blk.orderedLooks.length}/${blk.totalLooks} look ordinati · ${blk.units.toLocaleString('it-IT')} pz`,
+          ? `${blk.orderedLooksCount}/${blk.totalLooks} ordered looks · ${blk.completeLooks}/${blk.totalLooks} complete · ${blk.units.toLocaleString('en-US')} pcs`
+          : `${blk.orderedLooksCount}/${blk.totalLooks} look ordinati · ${blk.completeLooks}/${blk.totalLooks} completi · ${blk.units.toLocaleString('it-IT')} pz`,
       ),
       193,
       y + 8.6,
       {align: 'right'},
     );
 
-    y += 13;
+    y += 12.5;
 
-    // 1. Ordered Look Figurini inside this Garderobe
-    for (let i = 0; i < blk.orderedLooks.length; i += 5) {
-      const rowLooks = blk.orderedLooks.slice(i, i + 5);
-      const beforeY = y;
-      y = checkSpace(y, figRowStepY);
-      if (y < beforeY) {
+    // 1. All Looks of this Garderobe in GarderobeDetail card format
+    for (const lk of blk.orderedLooks) {
+      const totalCards = (lk.fotolook ? 1 : 0) + lk.items.length;
+      const cardRows = Math.max(1, Math.ceil(totalCards / 6));
+      const estimatedLookH =
+        11.5 + cardRows * rowStepY + (lk.missingLabels.length > 0 ? 7 : 2);
+      const spaceNeeded = estimatedLookH <= 235 ? estimatedLookH : 62;
+
+      const beforeLookY = y;
+      y = checkSpace(y, spaceNeeded);
+      if (y < beforeLookY) {
         drawContinuationHeader(
           blk.gr,
           blk.completeness,
@@ -2139,23 +2154,144 @@ async function renderTopBottomGarderobeBlocks(opts: {
         );
       }
 
-      for (let c = 0; c < rowLooks.length; c++) {
-        const lk = rowLooks[c];
-        const fx = 14 + c * figStepX;
+      // Look Header Line (matching image_a5d54e12 / exportGarderobePdf)
+      doc.setDrawColor(...SOFT_BORDER_RGB);
+      doc.setLineWidth(0.25);
+      doc.line(14, y, 196, y);
+
+      const titleY = y + 5.8;
+      doc.setFont('times', 'bold');
+      doc.setFontSize(12.5);
+      doc.setTextColor(...ESPRESSO_RGB);
+      const lookTitle = `Look ${lk.look}`;
+      doc.text(pdfSafe(lookTitle), 14, titleY);
+
+      const titleW = doc.getTextWidth(lookTitle);
+      const statusBadgeLabel = lk.isOrdered
+        ? lk.completeness >= 100
+          ? pdfLang === 'en'
+            ? 'COMPLETE'
+            : 'COMPLETO'
+          : pdfLang === 'en'
+            ? 'ORDERED (PARTIAL)'
+            : 'ORDINATO (PARZ.)'
+        : pdfLang === 'en'
+          ? 'NOT ORDERED'
+          : 'NON ORDINATO';
+      const badgeColor: [number, number, number] = lk.isOrdered
+        ? lk.completeness >= 100
+          ? MATCHED_GREEN_RGB
+          : GOLD_RGB
+        : MUTED_RGB;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.5);
+      doc.setTextColor(...badgeColor);
+      doc.text(pdfSafe(statusBadgeLabel), 14 + titleW + 3, titleY - 0.3);
+
+      // Right side completeness % + metrics
+      doc.setFont('times', 'bold');
+      doc.setFontSize(12.5);
+      doc.setTextColor(...(lk.completeness >= 100 ? MATCHED_GREEN_RGB : GOLD_RGB));
+      doc.text(`${lk.completeness.toFixed(0)}%`, 196, titleY - 0.6, {align: 'right'});
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.4);
+      doc.setTextColor(...MUTED_RGB);
+      doc.text(
+        pdfSafe(
+          `${lk.apparelMatched}/${lk.apparelTotal} ${pdfLang === 'en' ? 'APPAREL' : 'CAPI'}  ·  ${lk.units} ${pdfLang === 'en' ? 'PCS' : 'PZ'}  ·  EUR ${Math.round(lk.value).toLocaleString('it-IT')}`,
+        ),
+        196,
+        titleY + 3.4,
+        {align: 'right'},
+      );
+
+      y += 11;
+
+      let x = 14;
+      if (lk.fotolook) {
+        const lookImg = await loadImageAsset(lk.fotolook);
+        doc.setFillColor(...CARD_BG_RGB);
+        doc.rect(x, y, cardW, cardH, 'F');
+
+        if (!lookImg.placeholder) {
+          const rect = fitContainRect(
+            lookImg.width,
+            lookImg.height,
+            x + 0.5,
+            y + 0.5,
+            cardW - 1,
+            cardH - 1,
+          );
+          try {
+            doc.addImage(
+              lookImg.dataUrl,
+              lookImg.extension.toUpperCase(),
+              rect.x,
+              rect.y,
+              rect.w,
+              rect.h,
+              lookImg.alias,
+              'FAST',
+            );
+          } catch {
+            // ignore unsupported image decode
+          }
+        }
+
+        doc.setDrawColor(...GOLD_RGB);
+        doc.setLineWidth(0.32);
+        doc.rect(x, y, cardW, cardH);
+
+        const badgeText = `LOOK ${lk.look}`;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5);
+        const badgeW = Math.min(cardW - 2, doc.getTextWidth(badgeText) + 3);
+        doc.setFillColor(...GOLD_RGB);
+        doc.rect(x, y, badgeW, 3.8, 'F');
+        doc.setTextColor(251, 248, 241);
+        doc.text(pdfSafe(badgeText), x + 1.4, y + 2.65);
+
+        doc.setFont('times', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(...ESPRESSO_RGB);
+        doc.text(pdfSafe(`Look ${lk.look}`), x, y + cardH + 3.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.5);
+        doc.setTextColor(...MUTED_RGB);
+        doc.text(pdfSafe(`GR ${lk.gr} · FOTOLOOK`), x, y + cardH + 6.7);
+
+        x += stepX;
+      }
+
+      for (const item of lk.items) {
+        if (x + cardW > 196.5) {
+          x = 14;
+          y += rowStepY;
+          const beforeWrapY = y;
+          y = checkSpace(y, rowStepY + 3);
+          if (y < beforeWrapY) {
+            drawContinuationHeader(
+              blk.gr,
+              blk.completeness,
+              pdfLang === 'en' ? `Look ${lk.look} cont.` : `Look ${lk.look} cont.`,
+            );
+          }
+        }
 
         doc.setFillColor(...CARD_BG_RGB);
-        doc.rect(fx, y, figW, figH, 'F');
+        doc.rect(x, y, cardW, cardH, 'F');
 
-        if (lk.fotolook) {
-          const img = await loadImageAsset(lk.fotolook);
+        if (item.photo) {
+          const img = await loadImageAsset(item.photo);
           if (!img.placeholder) {
             const rect = fitContainRect(
               img.width,
               img.height,
-              fx + 0.6,
-              y + 0.6,
-              figW - 1.2,
-              figH - 1.2,
+              x + 0.5,
+              y + 0.5,
+              cardW - 1,
+              cardH - 1,
             );
             try {
               doc.addImage(
@@ -2174,51 +2310,73 @@ async function renderTopBottomGarderobeBlocks(opts: {
           }
         }
 
-        doc.setDrawColor(...(lk.isPartial ? CAMEL_RGB : GOLD_RGB));
-        doc.setLineWidth(0.32);
-        doc.rect(fx, y, figW, figH);
+        doc.setDrawColor(...(item.matched ? SOFT_BORDER_RGB : MISSING_RED_RGB));
+        doc.setLineWidth(item.matched ? 0.25 : 0.35);
+        doc.rect(x, y, cardW, cardH);
 
-        // Top-left Look number badge
-        const badgeText = `LOOK ${lk.look}`;
+        const statusText = item.matched ? 'MATCHED' : 'MISSING';
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(5.4);
-        const badgeW = Math.min(figW - 10, doc.getTextWidth(badgeText) + 3);
-        doc.setFillColor(...GOLD_RGB);
-        doc.rect(fx, y, badgeW, 4, 'F');
+        doc.setFontSize(5);
+        const statusW = doc.getTextWidth(statusText) + 3;
+        doc.setFillColor(...(item.matched ? MATCHED_GREEN_RGB : MISSING_RED_RGB));
+        doc.rect(x, y, statusW, 3.8, 'F');
         doc.setTextColor(251, 248, 241);
-        doc.text(pdfSafe(badgeText), fx + 1.5, y + 2.8);
+        doc.text(statusText, x + 1.4, y + 2.65);
 
-        // Top-right completeness chip
-        const pctChip = `${lk.completeness.toFixed(0)}%`;
-        const chipW = doc.getTextWidth(pctChip) + 2.8;
-        const chipRgb: [number, number, number] = lk.isPartial
-          ? [180, 83, 9]
-          : MATCHED_GREEN_RGB;
-        doc.setFillColor(...chipRgb);
-        doc.rect(fx + figW - chipW, y, chipW, 4, 'F');
-        doc.setTextColor(251, 248, 241);
-        doc.text(pctChip, fx + figW - 1.4, y + 2.8, {align: 'right'});
+        const itemLabel = [item.model, item.colorCode].filter(Boolean).join(' - ');
+        doc.setFont('times', 'normal');
+        doc.setFontSize(7.1);
+        doc.setTextColor(...ESPRESSO_RGB);
+        const wrappedLines = (doc.splitTextToSize(pdfSafe(itemLabel), cardW) as string[]).slice(0, 2);
+        const lineBaseY = y + cardH + 3.5;
+        wrappedLines.forEach((line, idx) => {
+          doc.text(line, x, lineBaseY + idx * 3);
+        });
 
-        // Caption below figurino
-        doc.setFont('times', 'bold');
-        doc.setFontSize(7.8);
-        doc.setTextColor(...NAVY_RGB);
-        doc.text(pdfSafe(`Look ${lk.look}`), fx, y + figH + 3.6);
-
+        const metricY = lineBaseY + Math.max(1, wrappedLines.length) * 3 + 0.3;
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(5.9);
-        doc.setTextColor(...MUTED_RGB);
-        const subMeta =
-          pdfLang === 'en'
-            ? `${lk.apparelMatched}/${lk.apparelTotal} app. · ${lk.units} pcs${lk.isPartial ? ' (Part.)' : ''}`
-            : `${lk.apparelMatched}/${lk.apparelTotal} capi · ${lk.units} pz${lk.isPartial ? ' (Parz.)' : ''}`;
-        doc.text(pdfSafe(subMeta).slice(0, 26), fx, y + figH + 7);
+        doc.setFontSize(5.8);
+        doc.setTextColor(...GOLD_RGB);
+        doc.text(
+          pdfSafe(
+            `${item.units} ${pdfLang === 'en' ? 'pcs' : 'pz'} · EUR ${Math.round(item.value).toLocaleString('it-IT')}`,
+          ),
+          x,
+          metricY,
+        );
+
+        x += stepX;
       }
 
-      y += figRowStepY;
+      y += rowStepY;
+
+      if (lk.missingLabels.length > 0) {
+        const missingPrefix =
+          pdfLang === 'en' ? 'Missing to complete' : 'Mancanti per completare';
+        const missingText = `${missingPrefix}: ${lk.missingLabels.join(', ')}`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.2);
+        doc.setTextColor(...MUTED_RGB);
+        const missingLines = (doc.splitTextToSize(pdfSafe(missingText), 182) as string[]).slice(0, 2);
+        const beforeMissY = y;
+        y = checkSpace(y, missingLines.length * 3.1 + 2.5);
+        if (y < beforeMissY) {
+          drawContinuationHeader(
+            blk.gr,
+            blk.completeness,
+            pdfLang === 'en' ? 'cont.' : 'continua',
+          );
+        }
+        missingLines.forEach((line, idx) => {
+          doc.text(line, 14, y + idx * 3.1);
+        });
+        y += missingLines.length * 3.1 + 2;
+      } else {
+        y += 1.5;
+      }
     }
 
-    // 2. Proposals exclusively integrating THIS Garderobe
+    // 2. Proposals exclusively integrating THIS Garderobe (below the looks)
     const minProposalBlockH = blk.proposals.length > 0 ? 9 + propRowStepY : 12;
     const beforePropHdrY = y;
     y = checkSpace(y, minProposalBlockH);
@@ -2241,8 +2399,8 @@ async function renderTopBottomGarderobeBlocks(opts: {
     doc.text(
       pdfSafe(
         pdfLang === 'en'
-          ? `INTEGRATING PROPOSALS FOR GARDEROBE ${blk.gr} (${blk.proposals.length})`
-          : `PROPOSTE INTEGRATIVE PER GARDEROBE ${blk.gr} (${blk.proposals.length})`,
+          ? `PROPOSED GARMENTS FOR GARDEROBE ${blk.gr} (${blk.proposals.length})`
+          : `CAPI PROPOSTI PER GARDEROBE ${blk.gr} (${blk.proposals.length})`,
       ),
       14,
       y,
@@ -2288,15 +2446,13 @@ async function renderTopBottomGarderobeBlocks(opts: {
           doc.setLineWidth(0.25);
           doc.rect(px, y, propW, propH, 'FD');
 
-          // Left status strip (green for new purchase to order, muted for already-ordered)
           doc.setFillColor(...(prop.alreadyOrdered ? MUTED_RGB : MATCHED_GREEN_RGB));
           doc.rect(px, y, 1.8, propH, 'F');
 
-          // Garment photo box
           const imgBoxX = px + 3.2;
-          const imgBoxY = y + 1.75;
+          const imgBoxY = y + 2;
           const imgBoxW = 14.5;
-          const imgBoxH = 19;
+          const imgBoxH = 20;
           doc.setFillColor(...CARD_BG_RGB);
           doc.rect(imgBoxX, imgBoxY, imgBoxW, imgBoxH, 'F');
 
@@ -2336,39 +2492,39 @@ async function renderTopBottomGarderobeBlocks(opts: {
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(7.3);
           doc.setTextColor(...NAVY_RGB);
-          doc.text(pdfSafe(prop.styleName).slice(0, 26), tx, y + 5.1);
+          doc.text(pdfSafe(prop.styleName).slice(0, 26), tx, y + 5.0);
 
           const macroFill: [number, number, number] =
             prop.macroAnalisi === 'TOP' ? NAVY_RGB : CAMEL_RGB;
           doc.setFillColor(...macroFill);
-          doc.rect(px + propW - 14.5, y + 2.1, 12.5, 4, 'F');
+          doc.rect(px + propW - 14.5, y + 2.0, 12.5, 4, 'F');
           doc.setFontSize(5.5);
           doc.setTextColor(251, 248, 241);
-          doc.text(prop.macroAnalisi, px + propW - 8.25, y + 4.9, {align: 'center'});
+          doc.text(prop.macroAnalisi, px + propW - 8.25, y + 4.8, {align: 'center'});
 
-          // Line 2: Code + Color
+          // Line 2: Code + Subgroup + Color
           doc.setFont('helvetica', 'normal');
-          doc.setFontSize(6.5);
+          doc.setFontSize(6.3);
           doc.setTextColor(...ESPRESSO_RGB);
           doc.text(
-            pdfSafe(`#${prop.styleNumber} · ${prop.colorLabel}`).slice(0, 42),
+            pdfSafe(`#${prop.styleNumber} · ${prop.sottogruppo} · ${prop.colorLabel}`).slice(0, 44),
             tx,
-            y + 9.2,
+            y + 9.1,
           );
 
-          // Line 3: Subgroup + Look(s) interested
-          doc.setFont('helvetica', 'normal');
+          // Line 3: Explicit look(s) completed
+          doc.setFont('helvetica', 'bold');
           doc.setFontSize(6.3);
           doc.setTextColor(...NAVY_RGB);
           const lookLine =
             !prop.alreadyOrdered && prop.completesLooks.length > 0
-              ? `${prop.sottogruppo} · ${pdfLang === 'en' ? 'Completes Look' : 'Integra Look'}: ${prop.completesLooks.slice(0, 4).join(', ')}`
-              : `${prop.sottogruppo} · ${pdfLang === 'en' ? 'GR Look' : 'Look GR'}: ${prop.inLooks.slice(0, 4).join(', ')}`;
-          doc.text(pdfSafe(lookLine).slice(0, 44), tx, y + 13.4);
+              ? `${pdfLang === 'en' ? 'Completes Look' : 'Completa Look'}: ${prop.completesLooks.slice(0, 7).join(', ')}${prop.completesLooks.length > 7 ? ` (+${prop.completesLooks.length - 7})` : ''}`
+              : `${pdfLang === 'en' ? 'In Garderobe Look' : 'Presente nei Look'}: ${prop.inLooks.slice(0, 7).join(', ')}${prop.inLooks.length > 7 ? ` (+${prop.inLooks.length - 7})` : ''}`;
+          doc.text(pdfSafe(lookLine).slice(0, 48), tx, y + 14.0);
 
-          // Line 4: Purchase status (never label already-ordered garments as new buys)
+          // Line 4: Purchase status
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(6.1);
+          doc.setFontSize(6.0);
           if (prop.alreadyOrdered) {
             doc.setTextColor(...MUTED_RGB);
             doc.text(
@@ -2376,9 +2532,9 @@ async function renderTopBottomGarderobeBlocks(opts: {
                 pdfLang === 'en'
                   ? `ALREADY ORDERED (${prop.orderedUnits} pcs) - NOT NEW BUY`
                   : `GIA ORDINATO (${prop.orderedUnits} pz) - NON NUOVO ACQUISTO`,
-              ).slice(0, 46),
+              ).slice(0, 48),
               tx,
-              y + 18.4,
+              y + 19.6,
             );
           } else {
             doc.setTextColor(...MATCHED_GREEN_RGB);
@@ -2389,7 +2545,7 @@ async function renderTopBottomGarderobeBlocks(opts: {
                   : 'DA ORDINARE (NUOVO CAPO)',
               ),
               tx,
-              y + 18.4,
+              y + 19.6,
             );
           }
         }
@@ -2400,7 +2556,7 @@ async function renderTopBottomGarderobeBlocks(opts: {
 
     // Detached block closing rule + breathing margin
     doc.setDrawColor(...CAMEL_RGB);
-    doc.setLineWidth(0.4);
+    doc.setLineWidth(0.45);
     doc.line(14, y + 1, 196, y + 1);
     y += 7;
   }
