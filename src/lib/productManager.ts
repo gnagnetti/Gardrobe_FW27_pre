@@ -1,5 +1,6 @@
-import {analyzeCollection} from './analysis';
+import {analyzeCollection, compareLooksForDisplay} from './analysis';
 import {resolveTruthItemPhoto} from './defaultItemPhotos';
+import {DEFAULT_LOOK_PHOTOS} from './defaultLookPhotos';
 import {
   CATALOG_BENCHMARK_COUNTS,
   MACRO_ANALISI_CATALOG,
@@ -2067,6 +2068,45 @@ export interface TopBottomCatalogSuggestion {
   garderobeCompleteness: number;
 }
 
+export interface TopBottomOrderedLookThumb {
+  look: string;
+  gr: string;
+  fotolook: string;
+  completeness: number;
+  apparelMatched: number;
+  apparelTotal: number;
+  units: number;
+  value: number;
+  isPartial: boolean;
+}
+
+export interface TopBottomGarderobeProposal {
+  joorStyleId: string;
+  styleNumber: string;
+  styleName: string;
+  colorDigits: string;
+  colorLabel: string;
+  macroAnalisi: MacroAnalisiCategory;
+  sottogruppo: string;
+  image: string;
+  gr: string;
+  completesLooks: string[];
+  inLooks: string[];
+  alreadyOrdered: boolean;
+  orderedUnits: number;
+}
+
+export interface TopBottomOrderedGarderobeBlock {
+  gr: string;
+  completeness: number;
+  completeLooks: number;
+  totalLooks: number;
+  units: number;
+  value: number;
+  orderedLooks: TopBottomOrderedLookThumb[];
+  proposals: TopBottomGarderobeProposal[];
+}
+
 export interface TopBottomRebalanceCalc {
   addTarget: 'BOTTOM' | 'TOP' | 'NONE';
   targetRatio: number;
@@ -2123,6 +2163,7 @@ export interface TopBottomRatioAnalysis {
   bottomSubgroups: SubgroupMixItem[];
   orderedSkus: TopBottomSkuItem[];
   recommendedCatalogSkus: TopBottomCatalogSuggestion[];
+  orderedGarderobeBlocks: TopBottomOrderedGarderobeBlock[];
   recommendedPriorityMacro: 'BOTTOM' | 'TOP' | 'BALANCED';
 }
 
@@ -2163,6 +2204,12 @@ function normalizeDigitsToken(raw: string): string {
   return raw.replace(/\D/g, '').replace(/^0+/, '');
 }
 
+function stripTrailingEightZeros(digits: string): string {
+  return digits.length > 8 && digits.endsWith('00000000')
+    ? digits.slice(0, -8)
+    : digits;
+}
+
 function buildCatalogSubgroupCounts(): Map<string, number> {
   const counts = new Map<string, number>();
   for (const entry of MACRO_ANALISI_CATALOG) {
@@ -2197,11 +2244,14 @@ export function analyzeTopBottomRatio(
     TopBottomSkuItem & {styleGroupKey: string}
   >();
   const orderedCatalogSkuKeys = new Set<string>();
+  const orderedRefKeys = new Set<string>();
   const orderedStyleNumbers = new Set<string>();
 
   for (const o of orders) {
     if (o.units <= 0 && o.value <= 0) continue;
     const ref = refByKey.get(o.key) ?? refByStyle.get(o.styleNumber);
+    if (o.key) orderedRefKeys.add(o.key);
+    if (ref?.key) orderedRefKeys.add(ref.key);
     const styleName = o.styleName || ref?.model || o.styleNumber || 'SKU';
     const colorName = o.colorName || ref?.colorCode || o.colorCode || 'Unico';
     const styleId = (o.styleNumber || styleName).trim().toLowerCase();
@@ -2234,8 +2284,10 @@ export function analyzeTopBottomRatio(
     const styleNumClean = normalizeDigitsToken(
       o.styleNumber || o.rawStyleNumber || ref?.styleNumber || '',
     );
-    const colorDigitsClean = normalizeDigitsToken(
-      o.colorCode || o.altColorCode || ref?.rawColorCode || '',
+    const colorDigitsClean = stripTrailingEightZeros(
+      normalizeDigitsToken(
+        o.colorCode || o.altColorCode || ref?.rawColorCode || '',
+      ),
     );
     if (styleNumClean) {
       orderedStyleNumbers.add(styleNumClean);
@@ -2484,9 +2536,9 @@ export function analyzeTopBottomRatio(
     status = 'bottom_heavy';
   } else {
     const rawRatio = orderTopSkus / orderBottomSkus;
-    if (rawRatio > targetRatioDisplay * 1.12) {
+    if (rawRatio > targetRatioDisplay * 1.05) {
       status = 'top_heavy';
-    } else if (rawRatio < targetRatioDisplay * 0.88) {
+    } else if (rawRatio < targetRatioDisplay * 0.95) {
       status = 'bottom_heavy';
     } else {
       status = 'optimal';
@@ -2711,21 +2763,21 @@ export function analyzeTopBottomRatio(
             : 'Allineamento pieno con il target consigliato 1,57.'
         : addTarget === 'BOTTOM' && roundAdd >= 1
           ? lang === 'en'
-            ? `Within optimal corridor (1.38–1.76). Optional fine-tuning: add +${ceilAdd} BOTTOM SKU (total ${ceilNewTotal} BOTTOM → ratio ${ceilNewRatio?.toFixed(2) ?? '1.57'}).`
+            ? `Within optimal corridor (1.49–1.65). Optional fine-tuning: add +${ceilAdd} BOTTOM SKU (total ${ceilNewTotal} BOTTOM → ratio ${ceilNewRatio?.toFixed(2) ?? '1.57'}).`
             : lang === 'ru'
-              ? `В оптимальном коридоре (1,38–1,76). Опционально: добавьте +${ceilAdd} BOTTOM SKU (итого ${ceilNewTotal} BOTTOM → коэфф. ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
-              : `In fascia ottimale (1,38–1,76). Eventuale fine-tuning additivo: aggiungi +${ceilAdd} BOTTOM SKU (totale ${ceilNewTotal} → ratio ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
+              ? `В оптимальном коридоре (1,49–1,65). Опционально: добавьте +${ceilAdd} BOTTOM SKU (итого ${ceilNewTotal} BOTTOM → коэфф. ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
+              : `In fascia ottimale (1,49–1,65). Eventuale fine-tuning additivo: aggiungi +${ceilAdd} BOTTOM SKU (totale ${ceilNewTotal} → ratio ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
           : addTarget === 'TOP' && roundAdd >= 1
             ? lang === 'en'
-              ? `Within optimal corridor (1.38–1.76). Optional fine-tuning: add +${ceilAdd} TOP SKU (total ${ceilNewTotal} TOP → ratio ${ceilNewRatio?.toFixed(2) ?? '1.57'}).`
+              ? `Within optimal corridor (1.49–1.65). Optional fine-tuning: add +${ceilAdd} TOP SKU (total ${ceilNewTotal} TOP → ratio ${ceilNewRatio?.toFixed(2) ?? '1.57'}).`
               : lang === 'ru'
-                ? `В оптимальном коридоре (1,38–1,76). Опционально: добавьте +${ceilAdd} TOP SKU (итого ${ceilNewTotal} TOP → коэфф. ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
-                : `In fascia ottimale (1,38–1,76). Eventuale fine-tuning additivo: aggiungi +${ceilAdd} TOP SKU (totale ${ceilNewTotal} → ratio ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
+                ? `В оптимальном коридоре (1,49–1,65). Опционально: добавьте +${ceilAdd} TOP SKU (итого ${ceilNewTotal} TOP → коэфф. ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
+                : `In fascia ottimale (1,49–1,65). Eventuale fine-tuning additivo: aggiungi +${ceilAdd} TOP SKU (totale ${ceilNewTotal} → ratio ${ceilNewRatio?.toFixed(2) ?? '1,57'}).`
             : lang === 'en'
-              ? `Balanced within optimal corridor (1.38–1.76); ${orderTopSkus}/${orderBottomSkus} is already the closest integer mix to 1.57.`
+              ? `Balanced within optimal corridor (1.49–1.65); ${orderTopSkus}/${orderBottomSkus} is already the closest integer mix to 1.57.`
               : lang === 'ru'
-                ? `Баланс в норме (1,38–1,76); пропорция ${orderTopSkus}/${orderBottomSkus} — ближайшее целое приближение к 1,57.`
-                : `Mix già nella fascia ottimale (1,38–1,76): ${orderTopSkus}/${orderBottomSkus} è già l’approssimazione intera più vicina a 1,57.`;
+                ? `Баланс в норме (1,49–1,65); пропорция ${orderTopSkus}/${orderBottomSkus} — ближайшее целое приближение к 1,57.`
+                : `Mix già nella fascia ottimale (1,49–1,65): ${orderTopSkus}/${orderBottomSkus} è già l’approssimazione intera più vicina a 1,57.`;
 
     diagnosisTitle =
       lang === 'en'
@@ -2735,10 +2787,10 @@ export function analyzeTopBottomRatio(
           : `Mix bilanciato: ${orderTopSkus} TOP / ${orderBottomSkus} BOTTOM = ${ratioStr} (target 1,57)`;
     diagnosisDetail =
       lang === 'en'
-        ? 'Within the recommended ±12% merchandiser corridor (1.38–1.76) around target ratio 1.57.'
+        ? 'Within the recommended ±5% merchandiser corridor (1.49–1.65) around target ratio 1.57.'
         : lang === 'ru'
-          ? 'Внутри рекомендуемого коридора ±12% (1,38–1,76) относительно целевого коэффициента 1,57.'
-          : 'All’interno della fascia ottimale merchandiser (±12%: 1,38–1,76) rispetto al target consigliato 1,57.';
+          ? 'Внутри рекомендуемого коридора ±5% (1,49–1,65) относительно целевого коэффициента 1,57.'
+          : 'All’interno della fascia ottimale merchandiser (±5%: 1,49–1,65) rispetto al target consigliato 1,57.';
     primaryActionText = diffText;
   }
 
@@ -2746,18 +2798,27 @@ export function analyzeTopBottomRatio(
   // Proposals MUST come exclusively from ORDERED Garderobes to complete looks
   // (can be either new/missing SKUs or already-ordered SKUs inside those ordered Garderobes).
   // Absolute prohibition on showing any TOP or BOTTOM not present in ordered Garderobes.
+  // Already-ordered SKUs must NEVER be presented as new purchases.
   const effectiveCollection =
     collectionAnalysis ??
     (refRows.length > 0 && orders.length > 0
-      ? analyzeCollection(refRows, orders)
+      ? analyzeCollection(refRows, orders, {}, {}, DEFAULT_LOOK_PHOTOS)
       : null);
 
   const orderedGarderobes = effectiveCollection
-    ? effectiveCollection.garderobes.filter(
-        (g) =>
-          g.units > 0 ||
-          g.looks.some((l) => l.units > 0 || l.items.some((it) => it.matched)),
-      )
+    ? effectiveCollection.garderobes
+        .filter(
+          (g) =>
+            g.units > 0 ||
+            g.looks.some((l) => l.units > 0 || l.items.some((it) => it.matched || it.units > 0)),
+        )
+        .sort(
+          (a, b) =>
+            b.completeness - a.completeness ||
+            b.units - a.units ||
+            b.value - a.value ||
+            a.gr.localeCompare(b.gr, undefined, {numeric: true}),
+        )
     : [];
 
   const priorityFilterMacro: MacroAnalisiCategory | null =
@@ -2786,12 +2847,44 @@ export function analyzeTopBottomRatio(
     orderedUnits: number;
   }
 
+  const orderedSkuList = [...skuMap.values()];
   const orderedGrCandidatesMap = new Map<string, CandidateAcc>();
+  const orderedGarderobeBlocks: TopBottomOrderedGarderobeBlock[] = [];
+
+  const candidateSortRank = (acc: CandidateAcc): number => {
+    if (!acc.alreadyOrdered && acc.completesActiveLooks.size > 0) return 0; // New item completing an active started look
+    if (!acc.alreadyOrdered && acc.completesAnyGrLooks.size > 0) return 1; // New item in ordered GR look
+    if (acc.alreadyOrdered && acc.completesActiveLooks.size > 0) return 2;
+    return 3; // Already ordered item inside an ordered Garderobe
+  };
 
   for (const g of orderedGarderobes) {
+    const grOrderedLooks = g.looks
+      .filter(
+        (l) =>
+          l.units > 0 ||
+          l.items.some((it) => it.matched || it.units > 0),
+      )
+      .sort((a, b) => compareLooksForDisplay(a.look, b.look))
+      .map(
+        (l): TopBottomOrderedLookThumb => ({
+          look: l.look,
+          gr: g.gr,
+          fotolook: l.fotolook || l.lookPhoto || '',
+          completeness: l.completeness,
+          apparelMatched: l.apparelMatched,
+          apparelTotal: l.apparelTotal,
+          units: l.units,
+          value: l.value,
+          isPartial: l.completeness < 100,
+        }),
+      );
+
+    const perGrMap = new Map<string, CandidateAcc>();
+
     for (const look of g.looks) {
       const isLookStarted =
-        look.units > 0 || look.items.some((it) => it.matched);
+        look.units > 0 || look.items.some((it) => it.matched || it.units > 0);
       for (const item of look.items) {
         const resolvedItem = resolveMacroAnalisi({
           explicitMacro: item.ref.macroAnalisi,
@@ -2815,28 +2908,46 @@ export function analyzeTopBottomRatio(
         const styleClean = normalizeDigitsToken(
           item.ref.styleNumber || item.ref.rawStyleNumber || '',
         );
-        const colorClean = normalizeDigitsToken(
+        const colorCleanRaw = normalizeDigitsToken(
           item.ref.rawColorCode || item.ref.colorCode || '',
         );
+        const colorClean = stripTrailingEightZeros(colorCleanRaw);
         const candKey =
           styleClean && colorClean
             ? `${styleClean}|${colorClean}`
             : `${(item.ref.styleNumber || item.ref.model).trim().toLowerCase()}|${(item.ref.colorCode || item.ref.rawColorCode || '').trim().toLowerCase()}`;
 
-        const matchingOrderedSku = [...skuMap.values()].find(
-          (s) =>
-            (styleClean &&
-              normalizeDigitsToken(s.styleNumber) === styleClean &&
-              (!colorClean ||
-                normalizeDigitsToken(s.colorDigits) === colorClean)) ||
-            (s.styleName.trim().toLowerCase() ===
-              item.ref.model.trim().toLowerCase() &&
-              s.colorName.trim().toLowerCase() ===
-                item.ref.colorCode.trim().toLowerCase()),
-        );
+        const itemModelNorm = item.ref.model.trim().toLowerCase();
+        const itemColorNorm = item.ref.colorCode.trim().toLowerCase();
+
+        const matchingOrderedSku = orderedSkuList.find((s) => {
+          const skuStyleClean = normalizeDigitsToken(s.styleNumber);
+          const skuColorClean = stripTrailingEightZeros(
+            normalizeDigitsToken(s.colorDigits),
+          );
+          if (
+            styleClean &&
+            skuStyleClean === styleClean &&
+            (!colorClean || !skuColorClean || skuColorClean === colorClean)
+          ) {
+            return true;
+          }
+          const skuModelNorm = s.styleName.trim().toLowerCase();
+          const skuColorNorm = s.colorName.trim().toLowerCase();
+          return (
+            Boolean(itemModelNorm) &&
+            skuModelNorm === itemModelNorm &&
+            Boolean(itemColorNorm) &&
+            (skuColorNorm === itemColorNorm ||
+              skuColorNorm.includes(itemColorNorm) ||
+              itemColorNorm.includes(skuColorNorm))
+          );
+        });
 
         const isAlreadyOrdered = Boolean(
           item.matched ||
+            item.units > 0 ||
+            (item.ref.key && orderedRefKeys.has(item.ref.key)) ||
             (styleClean &&
               colorClean &&
               orderedCatalogSkuKeys.has(`${styleClean}|${colorClean}`)) ||
@@ -2848,62 +2959,111 @@ export function analyzeTopBottomRatio(
           resolveTruthItemPhoto({
             styleNumber: item.ref.styleNumber || item.ref.rawStyleNumber,
             colorDigits: item.ref.rawColorCode || item.ref.colorCode,
+            altColorCode: normalizeDigitsToken(item.ref.colorCode),
             key: item.ref.key,
             styleName: item.ref.model,
           }) ||
           '';
 
-        const acc = orderedGrCandidatesMap.get(candKey) ?? {
-          joorStyleId: item.ref.key || `${item.ref.styleNumber}-${g.gr}`,
-          styleNumber: item.ref.styleNumber || item.ref.rawStyleNumber || '—',
-          styleName: item.ref.model || item.ref.styleNumber || 'SKU',
-          colorDigits: item.ref.rawColorCode || item.ref.colorCode || '',
-          colorLabel: item.ref.colorCode || item.ref.rawColorCode || '—',
-          macroAnalisi: normItemMacro,
-          sottogruppo: resolvedItem.sottogruppo || normItemMacro,
-          image: img,
-          bestGr: g.gr,
-          bestGrCompleteness: g.completeness,
-          grSet: new Set<string>(),
-          completesActiveLooks: new Set<string>(),
-          completesAnyGrLooks: new Set<string>(),
-          inLooks: new Set<string>(),
-          alreadyOrdered: isAlreadyOrdered,
-          orderedUnits: matchingOrderedSku?.units ?? item.units ?? 0,
+        const upsertAcc = (targetMap: Map<string, CandidateAcc>) => {
+          const acc = targetMap.get(candKey) ?? {
+            joorStyleId: item.ref.key || `${item.ref.styleNumber}-${g.gr}`,
+            styleNumber: item.ref.styleNumber || item.ref.rawStyleNumber || '—',
+            styleName: item.ref.model || item.ref.styleNumber || 'SKU',
+            colorDigits: item.ref.rawColorCode || item.ref.colorCode || '',
+            colorLabel: item.ref.colorCode || item.ref.rawColorCode || '—',
+            macroAnalisi: normItemMacro,
+            sottogruppo: resolvedItem.sottogruppo || normItemMacro,
+            image: img,
+            bestGr: g.gr,
+            bestGrCompleteness: g.completeness,
+            grSet: new Set<string>(),
+            completesActiveLooks: new Set<string>(),
+            completesAnyGrLooks: new Set<string>(),
+            inLooks: new Set<string>(),
+            alreadyOrdered: isAlreadyOrdered,
+            orderedUnits: matchingOrderedSku?.units ?? item.units ?? 0,
+          };
+
+          acc.grSet.add(g.gr);
+          acc.inLooks.add(look.look);
+          if (!isAlreadyOrdered && !item.matched) {
+            acc.completesAnyGrLooks.add(look.look);
+            if (isLookStarted) {
+              acc.completesActiveLooks.add(look.look);
+            }
+          }
+          if (isAlreadyOrdered) {
+            acc.alreadyOrdered = true;
+            acc.orderedUnits = Math.max(
+              acc.orderedUnits,
+              matchingOrderedSku?.units ?? item.units ?? 0,
+            );
+          }
+          if (!acc.image && img) acc.image = img;
+          if (g.completeness > acc.bestGrCompleteness) {
+            acc.bestGr = g.gr;
+            acc.bestGrCompleteness = g.completeness;
+          }
+
+          targetMap.set(candKey, acc);
         };
 
-        acc.grSet.add(g.gr);
-        acc.inLooks.add(look.look);
-        if (!item.matched) {
-          acc.completesAnyGrLooks.add(look.look);
-          if (isLookStarted) {
-            acc.completesActiveLooks.add(look.look);
-          }
-        }
-        if (isAlreadyOrdered) {
-          acc.alreadyOrdered = true;
-          acc.orderedUnits = Math.max(
-            acc.orderedUnits,
-            matchingOrderedSku?.units ?? item.units ?? 0,
-          );
-        }
-        if (!acc.image && img) acc.image = img;
-        if (g.completeness > acc.bestGrCompleteness) {
-          acc.bestGr = g.gr;
-          acc.bestGrCompleteness = g.completeness;
-        }
-
-        orderedGrCandidatesMap.set(candKey, acc);
+        upsertAcc(orderedGrCandidatesMap);
+        upsertAcc(perGrMap);
       }
     }
-  }
 
-  const candidateSortRank = (acc: CandidateAcc): number => {
-    if (!acc.alreadyOrdered && acc.completesActiveLooks.size > 0) return 0; // New item completing an active started look
-    if (!acc.alreadyOrdered && acc.completesAnyGrLooks.size > 0) return 1; // New item in ordered GR look
-    if (acc.alreadyOrdered && acc.completesActiveLooks.size > 0) return 2;
-    return 3; // Already ordered item inside an ordered Garderobe
-  };
+    const sortedPerGr = [...perGrMap.values()].sort((a, b) => {
+      const rankDiff = candidateSortRank(a) - candidateSortRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      const actDiff = b.completesActiveLooks.size - a.completesActiveLooks.size;
+      if (actDiff !== 0) return actDiff;
+      const missDiff = b.completesAnyGrLooks.size - a.completesAnyGrLooks.size;
+      if (missDiff !== 0) return missDiff;
+      const aHasImg = a.image ? 0 : 1;
+      const bHasImg = b.image ? 0 : 1;
+      if (aHasImg !== bHasImg) return aHasImg - bHasImg;
+      return a.styleName.localeCompare(b.styleName);
+    });
+
+    const grProposals: TopBottomGarderobeProposal[] = sortedPerGr.map((acc) => {
+      const completesList =
+        acc.completesActiveLooks.size > 0
+          ? [...acc.completesActiveLooks]
+          : [...acc.completesAnyGrLooks];
+      completesList.sort((a, b) => compareLooksForDisplay(a, b));
+      const inLooksList = [...acc.inLooks].sort((a, b) =>
+        compareLooksForDisplay(a, b),
+      );
+      return {
+        joorStyleId: acc.joorStyleId,
+        styleNumber: acc.styleNumber,
+        styleName: acc.styleName,
+        colorDigits: acc.colorDigits,
+        colorLabel: acc.colorLabel,
+        macroAnalisi: acc.macroAnalisi,
+        sottogruppo: acc.sottogruppo,
+        image: acc.image,
+        gr: g.gr,
+        completesLooks: completesList,
+        inLooks: inLooksList,
+        alreadyOrdered: acc.alreadyOrdered,
+        orderedUnits: acc.orderedUnits,
+      };
+    });
+
+    orderedGarderobeBlocks.push({
+      gr: g.gr,
+      completeness: g.completeness,
+      completeLooks: g.completeLooks,
+      totalLooks: g.looks.length,
+      units: g.units,
+      value: g.value,
+      orderedLooks: grOrderedLooks,
+      proposals: grProposals,
+    });
+  }
 
   const sortedOrderedGrCandidates = [...orderedGrCandidatesMap.values()].sort(
     (a, b) => {
@@ -2927,9 +3087,9 @@ export function analyzeTopBottomRatio(
       acc.completesActiveLooks.size > 0
         ? [...acc.completesActiveLooks]
         : [...acc.completesAnyGrLooks];
-    completesList.sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+    completesList.sort((a, b) => compareLooksForDisplay(a, b));
     const inLooksList = [...acc.inLooks].sort((a, b) =>
-      a.localeCompare(b, undefined, {numeric: true}),
+      compareLooksForDisplay(a, b),
     );
     const grList = [...acc.grSet].sort((a, b) =>
       a.localeCompare(b, undefined, {numeric: true}),
@@ -3015,6 +3175,7 @@ export function analyzeTopBottomRatio(
     bottomSubgroups,
     orderedSkus,
     recommendedCatalogSkus,
+    orderedGarderobeBlocks,
     recommendedPriorityMacro,
   };
 }

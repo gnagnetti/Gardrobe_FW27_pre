@@ -13,6 +13,7 @@ import type {
   ColorMatrixAnalysis,
   DepthAssortmentAnalysis,
   SizeCurveAnalysis,
+  TopBottomOrderedGarderobeBlock,
   TopBottomRatioAnalysis,
   TopBottomSkuItem,
   WhatIfSimulationResult,
@@ -1707,6 +1708,19 @@ export async function exportProductManagerPdf(params: {
       doc.text(Math.round(m.orderValue).toLocaleString('it-IT'), 180, y);
       y += 4.4;
     }
+
+    if (topBottomAnalysis.orderedGarderobeBlocks.length > 0) {
+      y += 4;
+      y = await renderTopBottomGarderobeBlocks({
+        doc,
+        y,
+        blocks: topBottomAnalysis.orderedGarderobeBlocks,
+        priorityMacro: topBottomAnalysis.recommendedPriorityMacro,
+        pdfLang,
+        checkSpace: (currY, needed) =>
+          ensurePmSpace(doc, currY, needed, marketLabel, pdfLang),
+      });
+    }
   }
 
   // Section C — Color Matrix (Macro-Blocks)
@@ -1959,6 +1973,440 @@ function ensurePmActiveSpace(
     drawPmActiveTabHeader(doc, sectionHeading, marketLabel, pdfLang);
     return 37;
   }
+  return y;
+}
+
+async function renderTopBottomGarderobeBlocks(opts: {
+  doc: jsPDF;
+  y: number;
+  blocks: TopBottomOrderedGarderobeBlock[];
+  priorityMacro: 'BOTTOM' | 'TOP' | 'BALANCED';
+  pdfLang: 'it' | 'en';
+  checkSpace: (currY: number, needed: number) => number;
+}): Promise<number> {
+  const {doc, blocks, priorityMacro, pdfLang, checkSpace} = opts;
+  let y = opts.y;
+  if (blocks.length === 0) return y;
+
+  // Preload all unique look figurino (fotolook) and proposal garment images
+  const urlsToLoad = new Set<string>();
+  for (const blk of blocks) {
+    for (const lk of blk.orderedLooks) {
+      if (lk.fotolook) urlsToLoad.add(lk.fotolook);
+    }
+    for (const prop of blk.proposals) {
+      if (prop.image) urlsToLoad.add(prop.image);
+    }
+  }
+  await preloadImageAssets([...urlsToLoad], 6);
+
+  const drawContinuationHeader = (gr: string, completeness: number, suffix: string) => {
+    doc.setFillColor(247, 243, 235);
+    doc.setDrawColor(...CAMEL_RGB);
+    doc.setLineWidth(0.25);
+    doc.rect(14, y, 182, 6.8, 'FD');
+    doc.setFillColor(...NAVY_RGB);
+    doc.rect(14, y, 2, 6.8, 'F');
+    doc.setFont('times', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(
+      pdfSafe(`GARDEROBE ${gr} (${suffix})`),
+      18,
+      y + 4.6,
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...GOLD_RGB);
+    doc.text(
+      pdfSafe(
+        pdfLang === 'en'
+          ? `Completeness: ${completeness.toFixed(0)}%`
+          : `Completezza: ${completeness.toFixed(0)}%`,
+      ),
+      193,
+      y + 4.5,
+      {align: 'right'},
+    );
+    y += 9;
+  };
+
+  // Section header
+  y = checkSpace(y, 68);
+  y += 2;
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(...NAVY_RGB);
+  doc.text(
+    pdfSafe(
+      pdfLang === 'en'
+        ? `Ordered Looks by Garderobe & Integration Proposals (${priorityMacro})`
+        : `Figurini Ordinati per Garderobe & Proposte di Integrazione (${priorityMacro})`,
+    ),
+    14,
+    y,
+  );
+  doc.setDrawColor(...CAMEL_RGB);
+  doc.setLineWidth(0.3);
+  doc.line(14, y + 1.5, 196, y + 1.5);
+  y += 5.2;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.4);
+  doc.setTextColor(...MUTED_RGB);
+  const introText =
+    pdfLang === 'en'
+      ? 'Garderobes sorted from highest to lowest completeness (including partial looks). Proposals underneath each block strictly belong to that Garderobe; already-ordered SKUs are never shown as new buys.'
+      : 'Garderobe ordinati dal piu completo al meno completo (inclusi look parziali). Sotto ciascun blocco compaiono esclusivamente le proposte integrative di quel Garderobe; i capi gia ordinati non sono presentati come nuovi acquisti.';
+  const introLines = doc.splitTextToSize(pdfSafe(introText), 182) as string[];
+  doc.text(introLines, 14, y);
+  y += introLines.length * 3.6 + 3;
+
+  const figW = 33.2;
+  const figH = 42;
+  const figStepX = 37.2; // 5 per row: 14 + 4*37.2 + 33.2 = 196
+  const figRowStepY = 52;
+
+  const propW = 89.5;
+  const propGapX = 3; // 2 per row: 89.5 + 3 + 89.5 = 182
+  const propH = 22.5;
+  const propRowStepY = 25;
+
+  for (const blk of blocks) {
+    // Keep Garderobe block header attached to at least one figurino row (or empty state)
+    const minBlockStartH = blk.orderedLooks.length > 0 ? 12 + figRowStepY : 28;
+    y = checkSpace(y, minBlockStartH);
+
+    // Detached Garderobe Block Header Card
+    doc.setFillColor(247, 243, 235);
+    doc.setDrawColor(...CAMEL_RGB);
+    doc.setLineWidth(0.35);
+    doc.rect(14, y, 182, 10.5, 'FD');
+    doc.setFillColor(...NAVY_RGB);
+    doc.rect(14, y, 2.5, 10.5, 'F');
+
+    doc.setFont('times', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(pdfSafe(`GARDEROBE ${blk.gr}`), 19, y + 6.8);
+
+    const compRgb: [number, number, number] =
+      blk.completeness >= 100
+        ? MATCHED_GREEN_RGB
+        : blk.completeness >= 50
+          ? GOLD_RGB
+          : [180, 83, 9];
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...compRgb);
+    doc.text(
+      pdfSafe(
+        pdfLang === 'en'
+          ? `Completeness: ${blk.completeness.toFixed(0)}%`
+          : `Completezza: ${blk.completeness.toFixed(0)}%`,
+      ),
+      193,
+      y + 4.4,
+      {align: 'right'},
+    );
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.9);
+    doc.setTextColor(...MUTED_RGB);
+    doc.text(
+      pdfSafe(
+        pdfLang === 'en'
+          ? `${blk.orderedLooks.length}/${blk.totalLooks} ordered looks · ${blk.units.toLocaleString('en-US')} pcs`
+          : `${blk.orderedLooks.length}/${blk.totalLooks} look ordinati · ${blk.units.toLocaleString('it-IT')} pz`,
+      ),
+      193,
+      y + 8.6,
+      {align: 'right'},
+    );
+
+    y += 13;
+
+    // 1. Ordered Look Figurini inside this Garderobe
+    for (let i = 0; i < blk.orderedLooks.length; i += 5) {
+      const rowLooks = blk.orderedLooks.slice(i, i + 5);
+      const beforeY = y;
+      y = checkSpace(y, figRowStepY);
+      if (y < beforeY) {
+        drawContinuationHeader(
+          blk.gr,
+          blk.completeness,
+          pdfLang === 'en' ? 'cont.' : 'continua',
+        );
+      }
+
+      for (let c = 0; c < rowLooks.length; c++) {
+        const lk = rowLooks[c];
+        const fx = 14 + c * figStepX;
+
+        doc.setFillColor(...CARD_BG_RGB);
+        doc.rect(fx, y, figW, figH, 'F');
+
+        if (lk.fotolook) {
+          const img = await loadImageAsset(lk.fotolook);
+          if (!img.placeholder) {
+            const rect = fitContainRect(
+              img.width,
+              img.height,
+              fx + 0.6,
+              y + 0.6,
+              figW - 1.2,
+              figH - 1.2,
+            );
+            try {
+              doc.addImage(
+                img.dataUrl,
+                img.extension.toUpperCase(),
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                img.alias,
+                'FAST',
+              );
+            } catch {
+              // ignore unsupported image decode
+            }
+          }
+        }
+
+        doc.setDrawColor(...(lk.isPartial ? CAMEL_RGB : GOLD_RGB));
+        doc.setLineWidth(0.32);
+        doc.rect(fx, y, figW, figH);
+
+        // Top-left Look number badge
+        const badgeText = `LOOK ${lk.look}`;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.4);
+        const badgeW = Math.min(figW - 10, doc.getTextWidth(badgeText) + 3);
+        doc.setFillColor(...GOLD_RGB);
+        doc.rect(fx, y, badgeW, 4, 'F');
+        doc.setTextColor(251, 248, 241);
+        doc.text(pdfSafe(badgeText), fx + 1.5, y + 2.8);
+
+        // Top-right completeness chip
+        const pctChip = `${lk.completeness.toFixed(0)}%`;
+        const chipW = doc.getTextWidth(pctChip) + 2.8;
+        const chipRgb: [number, number, number] = lk.isPartial
+          ? [180, 83, 9]
+          : MATCHED_GREEN_RGB;
+        doc.setFillColor(...chipRgb);
+        doc.rect(fx + figW - chipW, y, chipW, 4, 'F');
+        doc.setTextColor(251, 248, 241);
+        doc.text(pctChip, fx + figW - 1.4, y + 2.8, {align: 'right'});
+
+        // Caption below figurino
+        doc.setFont('times', 'bold');
+        doc.setFontSize(7.8);
+        doc.setTextColor(...NAVY_RGB);
+        doc.text(pdfSafe(`Look ${lk.look}`), fx, y + figH + 3.6);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.9);
+        doc.setTextColor(...MUTED_RGB);
+        const subMeta =
+          pdfLang === 'en'
+            ? `${lk.apparelMatched}/${lk.apparelTotal} app. · ${lk.units} pcs${lk.isPartial ? ' (Part.)' : ''}`
+            : `${lk.apparelMatched}/${lk.apparelTotal} capi · ${lk.units} pz${lk.isPartial ? ' (Parz.)' : ''}`;
+        doc.text(pdfSafe(subMeta).slice(0, 26), fx, y + figH + 7);
+      }
+
+      y += figRowStepY;
+    }
+
+    // 2. Proposals exclusively integrating THIS Garderobe
+    const minProposalBlockH = blk.proposals.length > 0 ? 9 + propRowStepY : 12;
+    const beforePropHdrY = y;
+    y = checkSpace(y, minProposalBlockH);
+    if (y < beforePropHdrY) {
+      drawContinuationHeader(
+        blk.gr,
+        blk.completeness,
+        pdfLang === 'en' ? 'proposals cont.' : 'proposte continua',
+      );
+    }
+
+    doc.setDrawColor(...SOFT_BORDER_RGB);
+    doc.setLineWidth(0.25);
+    doc.line(14, y, 196, y);
+    y += 4.2;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(
+      pdfSafe(
+        pdfLang === 'en'
+          ? `INTEGRATING PROPOSALS FOR GARDEROBE ${blk.gr} (${blk.proposals.length})`
+          : `PROPOSTE INTEGRATIVE PER GARDEROBE ${blk.gr} (${blk.proposals.length})`,
+      ),
+      14,
+      y,
+    );
+    y += 3.5;
+
+    if (blk.proposals.length === 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.1);
+      doc.setTextColor(...MUTED_RGB);
+      doc.text(
+        pdfSafe(
+          pdfLang === 'en'
+            ? `No additional ${priorityMacro === 'BALANCED' ? 'TOP/BOTTOM' : priorityMacro} garments available in Garderobe ${blk.gr}.`
+            : `Nessun capo ${priorityMacro === 'BALANCED' ? 'TOP/BOTTOM' : priorityMacro} integrativo disponibile nel Garderobe ${blk.gr}.`,
+        ),
+        14,
+        y + 1.5,
+      );
+      y += 6;
+    } else {
+      for (let i = 0; i < blk.proposals.length; i += 2) {
+        const rowProps = blk.proposals.slice(i, i + 2);
+        const beforeRowY = y;
+        y = checkSpace(y, propRowStepY);
+        if (y < beforeRowY) {
+          drawContinuationHeader(
+            blk.gr,
+            blk.completeness,
+            pdfLang === 'en' ? 'proposals cont.' : 'proposte continua',
+          );
+        }
+
+        for (let c = 0; c < rowProps.length; c++) {
+          const prop = rowProps[c];
+          const px = 14 + c * (propW + propGapX);
+
+          const propBgRgb: [number, number, number] = prop.alreadyOrdered
+            ? [246, 244, 240]
+            : [253, 252, 249];
+          doc.setFillColor(...propBgRgb);
+          doc.setDrawColor(...SOFT_BORDER_RGB);
+          doc.setLineWidth(0.25);
+          doc.rect(px, y, propW, propH, 'FD');
+
+          // Left status strip (green for new purchase to order, muted for already-ordered)
+          doc.setFillColor(...(prop.alreadyOrdered ? MUTED_RGB : MATCHED_GREEN_RGB));
+          doc.rect(px, y, 1.8, propH, 'F');
+
+          // Garment photo box
+          const imgBoxX = px + 3.2;
+          const imgBoxY = y + 1.75;
+          const imgBoxW = 14.5;
+          const imgBoxH = 19;
+          doc.setFillColor(...CARD_BG_RGB);
+          doc.rect(imgBoxX, imgBoxY, imgBoxW, imgBoxH, 'F');
+
+          if (prop.image) {
+            const gImg = await loadImageAsset(prop.image);
+            if (!gImg.placeholder) {
+              const rect = fitContainRect(
+                gImg.width,
+                gImg.height,
+                imgBoxX + 0.4,
+                imgBoxY + 0.4,
+                imgBoxW - 0.8,
+                imgBoxH - 0.8,
+              );
+              try {
+                doc.addImage(
+                  gImg.dataUrl,
+                  gImg.extension.toUpperCase(),
+                  rect.x,
+                  rect.y,
+                  rect.w,
+                  rect.h,
+                  gImg.alias,
+                  'FAST',
+                );
+              } catch {
+                // ignore unsupported image decode
+              }
+            }
+          }
+          doc.setDrawColor(...SOFT_BORDER_RGB);
+          doc.setLineWidth(0.2);
+          doc.rect(imgBoxX, imgBoxY, imgBoxW, imgBoxH);
+
+          const tx = px + 19.5;
+          // Line 1: Model name + Macro badge
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.3);
+          doc.setTextColor(...NAVY_RGB);
+          doc.text(pdfSafe(prop.styleName).slice(0, 26), tx, y + 5.1);
+
+          const macroFill: [number, number, number] =
+            prop.macroAnalisi === 'TOP' ? NAVY_RGB : CAMEL_RGB;
+          doc.setFillColor(...macroFill);
+          doc.rect(px + propW - 14.5, y + 2.1, 12.5, 4, 'F');
+          doc.setFontSize(5.5);
+          doc.setTextColor(251, 248, 241);
+          doc.text(prop.macroAnalisi, px + propW - 8.25, y + 4.9, {align: 'center'});
+
+          // Line 2: Code + Color
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.5);
+          doc.setTextColor(...ESPRESSO_RGB);
+          doc.text(
+            pdfSafe(`#${prop.styleNumber} · ${prop.colorLabel}`).slice(0, 42),
+            tx,
+            y + 9.2,
+          );
+
+          // Line 3: Subgroup + Look(s) interested
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.3);
+          doc.setTextColor(...NAVY_RGB);
+          const lookLine =
+            !prop.alreadyOrdered && prop.completesLooks.length > 0
+              ? `${prop.sottogruppo} · ${pdfLang === 'en' ? 'Completes Look' : 'Integra Look'}: ${prop.completesLooks.slice(0, 4).join(', ')}`
+              : `${prop.sottogruppo} · ${pdfLang === 'en' ? 'GR Look' : 'Look GR'}: ${prop.inLooks.slice(0, 4).join(', ')}`;
+          doc.text(pdfSafe(lookLine).slice(0, 44), tx, y + 13.4);
+
+          // Line 4: Purchase status (never label already-ordered garments as new buys)
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.1);
+          if (prop.alreadyOrdered) {
+            doc.setTextColor(...MUTED_RGB);
+            doc.text(
+              pdfSafe(
+                pdfLang === 'en'
+                  ? `ALREADY ORDERED (${prop.orderedUnits} pcs) - NOT NEW BUY`
+                  : `GIA ORDINATO (${prop.orderedUnits} pz) - NON NUOVO ACQUISTO`,
+              ).slice(0, 46),
+              tx,
+              y + 18.4,
+            );
+          } else {
+            doc.setTextColor(...MATCHED_GREEN_RGB);
+            doc.text(
+              pdfSafe(
+                pdfLang === 'en'
+                  ? 'TO ORDER (NEW GARMENT)'
+                  : 'DA ORDINARE (NUOVO CAPO)',
+              ),
+              tx,
+              y + 18.4,
+            );
+          }
+        }
+
+        y += propRowStepY;
+      }
+    }
+
+    // Detached block closing rule + breathing margin
+    doc.setDrawColor(...CAMEL_RGB);
+    doc.setLineWidth(0.4);
+    doc.line(14, y + 1, 196, y + 1);
+    y += 7;
+  }
+
+  doc.setLineWidth(0.2);
+  doc.setTextColor(...ESPRESSO_RGB);
   return y;
 }
 
@@ -2472,65 +2920,18 @@ export async function exportProductManagerActiveTabPdf(
       y += 4.2;
     }
 
-    // 7. Ordered Garderobe Rebalance Proposals
-    if (topBottomAnalysis.recommendedCatalogSkus.length > 0) {
-      y = ensurePmActiveSpace(doc, y, 22, sectionHeading, marketLabel, pdfLang);
-      y += 3;
-      doc.setFont('times', 'bold');
-      doc.setFontSize(11.5);
-      doc.setTextColor(...NAVY_RGB);
-      doc.text(
-        pdfSafe(
-          pdfLang === 'en'
-            ? `Ordered Garderobe Proposals to Complete Looks (${topBottomAnalysis.recommendedPriorityMacro})`
-            : `Proposte dai Garderobe Ordinati per Completare i Look (${topBottomAnalysis.recommendedPriorityMacro})`,
-        ),
-        14,
+    // 7. Ordered Look Figurini & Integration Proposals Detached by Garderobe
+    if (topBottomAnalysis.orderedGarderobeBlocks.length > 0) {
+      y += 2;
+      y = await renderTopBottomGarderobeBlocks({
+        doc,
         y,
-      );
-      doc.setDrawColor(...CAMEL_RGB);
-      doc.line(14, y + 1.5, 196, y + 1.5);
-      y += 5.8;
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7);
-      doc.setTextColor(...CAMEL_RGB);
-      doc.text(pdfLang === 'en' ? 'STYLE' : 'MODELLO', 14, y);
-      doc.text('GR', 62, y);
-      doc.text(pdfLang === 'en' ? 'LOOK' : 'LOOK', 84, y);
-      doc.text(pdfLang === 'en' ? 'STATUS' : 'STATO', 118, y);
-      doc.text('MACRO', 150, y);
-      doc.text(pdfLang === 'en' ? 'SUBGROUP' : 'SOTTOGRUPPO', 168, y);
-      y += 4.3;
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7);
-      doc.setTextColor(...ESPRESSO_RGB);
-      for (const cand of topBottomAnalysis.recommendedCatalogSkus) {
-        y = ensurePmActiveSpace(doc, y, 4.8, sectionHeading, marketLabel, pdfLang);
-        const grCell =
-          cand.grList.length > 1
-            ? `${cand.grList.slice(0, 2).join(', ')}${cand.grList.length > 2 ? '+' : ''}`
-            : cand.gr;
-        const lookCell =
-          cand.completesLooks.length > 0
-            ? `${pdfLang === 'en' ? 'Compl.' : 'Compl.'} ${cand.completesLooks.slice(0, 2).join(', ')}`
-            : cand.inLooks.slice(0, 2).join(', ');
-        const statusCell = cand.alreadyOrdered
-          ? pdfLang === 'en'
-            ? `Ordered (${cand.orderedUnits})`
-            : `Gia ord. (${cand.orderedUnits})`
-          : pdfLang === 'en'
-            ? 'New'
-            : 'Nuovo';
-        doc.text(pdfSafe(cand.styleName).slice(0, 26), 14, y);
-        doc.text(pdfSafe(grCell).slice(0, 12), 62, y);
-        doc.text(pdfSafe(lookCell).slice(0, 19), 84, y);
-        doc.text(pdfSafe(statusCell).slice(0, 18), 118, y);
-        doc.text(pdfSafe(cand.macroAnalisi), 150, y);
-        doc.text(pdfSafe(cand.sottogruppo).slice(0, 18), 168, y);
-        y += 4.2;
-      }
+        blocks: topBottomAnalysis.orderedGarderobeBlocks,
+        priorityMacro: topBottomAnalysis.recommendedPriorityMacro,
+        pdfLang,
+        checkSpace: (currY, needed) =>
+          ensurePmActiveSpace(doc, currY, needed, sectionHeading, marketLabel, pdfLang),
+      });
     }
   } else if (activeTab === 'sizes') {
     doc.setFont('helvetica', 'normal');
