@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
+import sharp from 'sharp';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -157,12 +158,22 @@ async function startServer() {
       return;
     }
 
+    const rawW = typeof req.query.w === 'string' ? Number(req.query.w) : NaN;
+    const rawQ = typeof req.query.q === 'string' ? Number(req.query.q) : NaN;
+    const targetWidth =
+      Number.isFinite(rawW) && rawW > 0
+        ? Math.max(64, Math.min(1600, Math.round(rawW)))
+        : null;
+    const targetQuality =
+      Number.isFinite(rawQ) && rawQ > 0
+        ? Math.max(30, Math.min(90, Math.round(rawQ)))
+        : 62;
+
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
+    const timer = setTimeout(() => controller.abort(), 45000);
 
     try {
       const result = await fetchWithSafeRedirects(parsed, controller.signal);
-      clearTimeout(timer);
 
       if ('blockedStatus' in result) {
         res.status(result.blockedStatus).send(result.message);
@@ -193,7 +204,7 @@ async function startServer() {
 
       res.setHeader('X-Content-Type-Options', 'nosniff');
 
-      if (headerType.startsWith('image/') && upstream.body) {
+      if (!targetWidth && headerType.startsWith('image/') && upstream.body) {
         res.setHeader('Content-Type', headerType);
         res.setHeader('Cache-Control', 'public, max-age=86400');
         if (contentLength > 0) {
@@ -252,21 +263,52 @@ async function startServer() {
 
       const buffer = Buffer.from(arrayBuf);
       const sniffed = sniffImageContentType(buffer);
-      if (!sniffed) {
+      const effectiveType = headerType.startsWith('image/')
+        ? headerType
+        : sniffed;
+      if (!effectiveType) {
         res.status(415).send('Upstream response is not an image');
         return;
       }
 
-      res.setHeader('Content-Type', sniffed);
+      if (targetWidth) {
+        try {
+          const resized = await sharp(buffer, {
+            failOn: 'none',
+            limitInputPixels: 100_000_000,
+          })
+            .rotate()
+            .resize({
+              width: targetWidth,
+              height: Math.round(targetWidth * 2),
+              fit: 'inside',
+              withoutEnlargement: true,
+            })
+            .flatten({background: '#f7f5f1'})
+            .jpeg({quality: targetQuality, mozjpeg: true})
+            .toBuffer();
+
+          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          res.setHeader('Content-Length', String(resized.length));
+          res.send(resized);
+          return;
+        } catch {
+          // Fall back to sending original image buffer if sharp decoding fails
+        }
+      }
+
+      res.setHeader('Content-Type', effectiveType);
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.send(buffer);
     } catch {
-      clearTimeout(timer);
       if (!res.headersSent) {
         res.status(502).send('Failed to fetch image');
       } else {
         res.destroy();
       }
+    } finally {
+      clearTimeout(timer);
     }
   });
 

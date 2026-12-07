@@ -1018,20 +1018,40 @@ export function ProductManagerModal({
                         );
                       })
                     : filteredTopBottomSkus;
+                const retailerNames = Array.from(
+                  new Set(
+                    orders
+                      .map((o) => o.retailer?.trim())
+                      .filter((r): r is string => Boolean(r && r !== '—')),
+                  ),
+                ).sort((a, b) => a.localeCompare(b));
+                const retailerName =
+                  retailerNames.length === 1
+                    ? retailerNames[0]
+                    : retailerNames.length > 1 && retailerNames.length <= 3
+                      ? retailerNames.join(' - ')
+                      : retailerNames.length > 3
+                        ? `${retailerNames.slice(0, 2).join(' - ')} (+${retailerNames.length - 2})`
+                        : '';
                 exportProductManagerPdf({
                   marketLabel,
+                  retailerName,
                   sizeAnalysis: pdfSizeAnalysis,
                   topBottomAnalysis: pdfTopBottomAnalysis,
                   colorAnalysis: pdfColorAnalysis,
                   sellOutFileName: activeSellOut?.fileName ?? null,
                   lang: pdfLang,
                   selectedSpecLabel: activeSpecOption.label,
+                  idealConfig,
                   filteredTopBottomSkus: pdfTopBottomFilteredSkus,
                   tbMacroFilter,
                   tbSkuSearch,
                   colorViewMode,
                   colorClassFilter,
                   colorSearch,
+                  clusterChartMetric,
+                  clusterChartColorMode,
+                  selectedColorCluster,
                 }).catch((err) => {
                   console.error(err);
                   toast.error(t.pdfErrorToast);
@@ -1134,6 +1154,7 @@ export function ProductManagerModal({
                   sellOutFileName: activeSellOut?.fileName ?? null,
                   sizeAnalysis: pdfSizeAnalysis,
                   selectedSpecLabel: activeSpecOption.label,
+                  idealConfig,
                   topBottomAnalysis: pdfTopBottomAnalysis,
                   filteredTopBottomSkus: pdfTopBottomFilteredSkus,
                   tbMacroFilter,
@@ -1142,6 +1163,9 @@ export function ProductManagerModal({
                   colorViewMode,
                   colorClassFilter,
                   colorSearch,
+                  clusterChartMetric,
+                  clusterChartColorMode,
+                  selectedColorCluster,
                   depthAnalysis: pdfDepthAnalysis,
                   filteredDepthSkus: pdfDepthFilteredSkus,
                   whatIf: pdfWhatIf,

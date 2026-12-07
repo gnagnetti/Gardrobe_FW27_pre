@@ -12,6 +12,7 @@ import type {
 import type {
   ColorMatrixAnalysis,
   DepthAssortmentAnalysis,
+  IdealCurveConfig,
   SizeCurveAnalysis,
   TopBottomOrderedGarderobeBlock,
   TopBottomRatioAnalysis,
@@ -33,8 +34,10 @@ interface CachedImage {
 
 const DEFAULT_GARMENT_RATIO_W = 145;
 const DEFAULT_GARMENT_RATIO_H = 156;
-const PDF_IMAGE_MAX_DIM = 240;
-const PDF_JPEG_QUALITY = 0.65;
+const PDF_IMAGE_MAX_DIM = 200;
+const PDF_JPEG_QUALITY = 0.6;
+const PDF_PROXY_WIDTH = 220;
+const PDF_PROXY_QUALITY = 62;
 
 const PLACEHOLDER_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mPU0DD4DwACWwFbtc0Y0AAAAABJRU5ErkJggg==';
@@ -69,7 +72,10 @@ const PLACEHOLDER_IMAGE: CachedImage = {
 
 const imageCache = new Map<string, Promise<CachedImage>>();
 
-export function getDisplayImageUrl(src: string): string {
+export function getDisplayImageUrl(
+  src: string,
+  opts?: {width?: number; quality?: number},
+): string {
   if (!src) return '';
   if (
     src.startsWith('/src/assets/') ||
@@ -78,7 +84,14 @@ export function getDisplayImageUrl(src: string): string {
   ) {
     return src;
   }
-  return `/api/public/img?url=${encodeURIComponent(src)}`;
+  const params = new URLSearchParams({url: src});
+  if (opts?.width && opts.width > 0) {
+    params.set('w', String(Math.round(opts.width)));
+  }
+  if (opts?.quality && opts.quality > 0) {
+    params.set('q', String(Math.round(opts.quality)));
+  }
+  return `/api/public/img?${params.toString()}`;
 }
 
 async function readImageDimensions(
@@ -179,16 +192,42 @@ async function compressDrawableToJpeg(
   };
 }
 
+async function blobToDataUrl(blob: Blob): Promise<string | null> {
+  return await new Promise<string | null>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function normalizeBlobForPdf(
   blob: Blob,
   alias: string,
 ): Promise<CachedImage | null> {
   if (typeof document === 'undefined') return null;
 
+  const isJpeg = blob.type.includes('jpeg') || blob.type.includes('jpg');
+
   if (typeof createImageBitmap !== 'undefined') {
     let bitmap: ImageBitmap | null = null;
     try {
       bitmap = await createImageBitmap(blob, {imageOrientation: 'from-image'});
+      if (isJpeg && blob.size <= 35_000 && bitmap.width <= 260 && bitmap.height <= 460) {
+        const dataUrl = await blobToDataUrl(blob);
+        if (dataUrl) {
+          const buffer = await blob.arrayBuffer();
+          return {
+            dataUrl,
+            buffer,
+            extension: 'jpeg',
+            width: bitmap.width,
+            height: bitmap.height,
+            alias,
+            placeholder: false,
+          };
+        }
+      }
       const compressed = await compressDrawableToJpeg(
         bitmap,
         bitmap.width,
@@ -231,7 +270,7 @@ async function normalizeBlobForPdf(
 async function fetchBlobAsCachedImage(
   url: string,
   alias: string,
-  timeoutMs = 8000,
+  timeoutMs = 15000,
 ): Promise<{asset: CachedImage | null; httpStatus: number | null}> {
   const controller =
     typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -255,12 +294,7 @@ async function fetchBlobAsCachedImage(
     const isPng = blob.type.includes('png');
     if (!isPng && !isJpeg) return {asset: null, httpStatus};
     const buffer = await blob.arrayBuffer();
-    const dataUrl = await new Promise<string | null>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
+    const dataUrl = await blobToDataUrl(blob);
     if (!dataUrl) return {asset: null, httpStatus};
     const dims = await readImageDimensions(blob, dataUrl);
     return {
@@ -284,29 +318,42 @@ async function fetchBlobAsCachedImage(
 
 async function fetchImageAsset(src: string): Promise<CachedImage> {
   const alias = makeImageAlias(src);
-  if (src.startsWith('/')) {
-    const directLocal = await fetchBlobAsCachedImage(src, alias);
-    if (directLocal.asset) return directLocal.asset;
+  if (src.startsWith('/') || src.startsWith('data:') || src.startsWith('blob:')) {
+    const directLocal = await fetchBlobAsCachedImage(src, alias, 12000);
+    return directLocal.asset ?? PLACEHOLDER_IMAGE;
   }
-  const proxied = getDisplayImageUrl(src);
-  const fromProxy = await fetchBlobAsCachedImage(proxied, alias, 4500);
+  const proxiedLowDef = getDisplayImageUrl(src, {
+    width: PDF_PROXY_WIDTH,
+    quality: PDF_PROXY_QUALITY,
+  });
+  const fromProxy = await fetchBlobAsCachedImage(proxiedLowDef, alias, 15000);
   if (fromProxy.asset) return fromProxy.asset;
-  // Only fall back to direct fetch if the proxy route itself is missing (404/network failure),
-  // avoiding redundant CORS errors or double timeouts when upstream already failed.
+
   if (
-    proxied !== src &&
+    fromProxy.httpStatus === null ||
+    fromProxy.httpStatus >= 500 ||
+    fromProxy.httpStatus === 429
+  ) {
+    const retryProxy = await fetchBlobAsCachedImage(proxiedLowDef, alias, 20000);
+    if (retryProxy.asset) return retryProxy.asset;
+  }
+
+  // Only fall back to direct fetch if the proxy route itself is missing (404/network failure)
+  if (
+    proxiedLowDef !== src &&
     (fromProxy.httpStatus === null || fromProxy.httpStatus === 404)
   ) {
-    const fromDirect = await fetchBlobAsCachedImage(src, alias, 2500);
+    const fromDirect = await fetchBlobAsCachedImage(src, alias, 8000);
     if (fromDirect.asset) return fromDirect.asset;
   }
   return PLACEHOLDER_IMAGE;
 }
 
-async function preloadImageAssets(urls: string[], concurrency = 10): Promise<void> {
+async function preloadImageAssets(urls: string[], concurrency = 6): Promise<void> {
   if (urls.length === 0) return;
   let cursor = 0;
-  const workerCount = Math.min(concurrency, urls.length);
+  // Cap concurrency at 6 to match browser HTTP/1.1 per-origin socket limits
+  const workerCount = Math.min(Math.max(1, Math.min(concurrency, 6)), urls.length);
   await Promise.all(
     Array.from({length: workerCount}, async () => {
       while (cursor < urls.length) {
@@ -322,12 +369,8 @@ export function loadImageAsset(src: string): Promise<CachedImage> {
   const existing = imageCache.get(src);
   if (existing) return existing;
   const promise = fetchImageAsset(src).then((asset) => {
-    if (asset.placeholder) {
-      setTimeout(() => {
-        if (imageCache.get(src) === promise) {
-          imageCache.delete(src);
-        }
-      }, 30_000);
+    if (asset.placeholder && imageCache.get(src) === promise) {
+      imageCache.delete(src);
     }
     return asset;
   });
@@ -1506,6 +1549,71 @@ export async function exportFullExcel(
 
 const NAVY_RGB: [number, number, number] = [27, 42, 74];
 const CAMEL_RGB: [number, number, number] = [182, 141, 76];
+const SAGE_RGB: [number, number, number] = [62, 107, 72];
+
+function hexToRgb(
+  hex: string,
+  fallback: [number, number, number] = CAMEL_RGB,
+): [number, number, number] {
+  const clean = String(hex ?? '').trim().replace(/^#/, '');
+  if (clean.length === 3) {
+    const r = Number.parseInt(clean[0] + clean[0], 16);
+    const g = Number.parseInt(clean[1] + clean[1], 16);
+    const b = Number.parseInt(clean[2] + clean[2], 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      return [r, g, b];
+    }
+  } else if (clean.length === 6) {
+    const r = Number.parseInt(clean.slice(0, 2), 16);
+    const g = Number.parseInt(clean.slice(2, 4), 16);
+    const b = Number.parseInt(clean.slice(4, 6), 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      return [r, g, b];
+    }
+  }
+  return fallback;
+}
+
+function tintRgb(
+  rgb: [number, number, number],
+  whiteRatio = 0.42,
+): [number, number, number] {
+  return [
+    Math.round(rgb[0] + (255 - rgb[0]) * whiteRatio),
+    Math.round(rgb[1] + (255 - rgb[1]) * whiteRatio),
+    Math.round(rgb[2] + (255 - rgb[2]) * whiteRatio),
+  ];
+}
+
+function drawPdfDonutSector(
+  doc: jsPDF,
+  cx: number,
+  cy: number,
+  rInner: number,
+  rOuter: number,
+  startDeg: number,
+  endDeg: number,
+  rgb: [number, number, number],
+) {
+  const span = endDeg - startDeg;
+  if (span <= 0.2) return;
+  const steps = Math.max(4, Math.ceil(span / 4));
+  doc.setFillColor(...rgb);
+  for (let i = 0; i < steps; i++) {
+    const a1 = ((startDeg + (span * i) / steps) * Math.PI) / 180;
+    const a2 = ((startDeg + (span * (i + 1)) / steps + 0.18) * Math.PI) / 180;
+    const x1o = cx + rOuter * Math.cos(a1);
+    const y1o = cy + rOuter * Math.sin(a1);
+    const x2o = cx + rOuter * Math.cos(a2);
+    const y2o = cy + rOuter * Math.sin(a2);
+    const x1i = cx + rInner * Math.cos(a1);
+    const y1i = cy + rInner * Math.sin(a1);
+    const x2i = cx + rInner * Math.cos(a2);
+    const y2i = cy + rInner * Math.sin(a2);
+    doc.triangle(x1o, y1o, x2o, y2o, x2i, y2i, 'F');
+    doc.triangle(x1o, y1o, x2i, y2i, x1i, y1i, 'F');
+  }
+}
 
 const PM_TAB_TITLES: Record<
   PmActiveTabId,
@@ -1547,6 +1655,7 @@ export interface ExportPmActiveTabParams {
   sellOutFileName?: string | null;
   sizeAnalysis: SizeCurveAnalysis;
   selectedSpecLabel?: string;
+  idealConfig?: IdealCurveConfig;
   topBottomAnalysis: TopBottomRatioAnalysis;
   filteredTopBottomSkus?: TopBottomSkuItem[];
   tbMacroFilter?: string;
@@ -1555,6 +1664,9 @@ export interface ExportPmActiveTabParams {
   colorViewMode?: 'blocks' | 'codes';
   colorClassFilter?: string;
   colorSearch?: string;
+  clusterChartMetric?: 'value' | 'units';
+  clusterChartColorMode?: 'cluster' | 'variant';
+  selectedColorCluster?: string;
   depthAnalysis: DepthAssortmentAnalysis;
   filteredDepthSkus?: DepthAssortmentAnalysis['skus'];
   whatIf: WhatIfSimulationResult;
@@ -2713,6 +2825,7 @@ function renderPmActiveSizes(opts: {
   pdfLang: 'it' | 'en';
   sizeAnalysis: SizeCurveAnalysis;
   selectedSpecLabel?: string;
+  idealConfig?: IdealCurveConfig;
 }): number {
   const {
     doc,
@@ -2721,66 +2834,409 @@ function renderPmActiveSizes(opts: {
     pdfLang,
     sizeAnalysis,
     selectedSpecLabel,
+    idealConfig,
   } = opts;
   let y = opts.y;
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(...ESPRESSO_RGB);
+  // 1. 4-Card KPI & Calibration Strip
+  const specText =
+    selectedSpecLabel ?? (pdfLang === 'en' ? 'All specifications' : 'Tutte le specifiche');
+  const sourceShort = sizeAnalysis.hasExplicitSizeData
+    ? pdfLang === 'en'
+      ? 'Explicit size data'
+      : 'Dati taglia espliciti'
+    : pdfLang === 'en'
+      ? 'Band estimation'
+      : 'Stima da fascia';
+  const calibStr =
+    idealConfig && (idealConfig.centralBoost !== 0 || idealConfig.tailTrim !== 0)
+      ? ` · ${idealConfig.centralBoost >= 0 ? '+' : ''}${idealConfig.centralBoost}/${idealConfig.tailTrim >= 0 ? '-' : '+'}${Math.abs(idealConfig.tailTrim)} pt`
+      : '';
+  const coreDelta = sizeAnalysis.coreSizeActualPct - sizeAnalysis.coreSizeBenchmarkPct;
+  const bandDelta =
+    sizeAnalysis.centralBandActualPct - sizeAnalysis.centralBandBenchmarkPct;
+
+  const cards = [
+    {
+      title: pdfLang === 'en' ? 'SPECIFICATION & SOURCE' : 'SPECIFICA & FONTE',
+      val: specText.slice(0, 20),
+      sub: `${sourceShort}${calibStr}`,
+      color: NAVY_RGB,
+    },
+    {
+      title: pdfLang === 'en' ? 'SCOPE TOTAL' : 'TOTALE IN ANALISI',
+      val: `${sizeAnalysis.totalUnits.toLocaleString('it-IT')} pz`,
+      sub: `EUR ${Math.round(sizeAnalysis.totalValue).toLocaleString('it-IT')}`,
+      color: NAVY_RGB,
+    },
+    {
+      title: pdfLang === 'en' ? 'CORE SIZE 46 (M)' : 'BARICENTRO 46 (M)',
+      val: `${sizeAnalysis.coreSizeActualPct.toFixed(1)}% vs ${sizeAnalysis.coreSizeBenchmarkPct.toFixed(1)}%`,
+      sub: `${coreDelta >= 0 ? '+' : ''}${coreDelta.toFixed(1)} pp${sizeAnalysis.suggestedExtraOnCore > 0 ? ` (+${sizeAnalysis.suggestedExtraOnCore} pz)` : ''}`,
+      color: coreDelta <= -2 ? MISSING_RED_RGB : coreDelta >= 2 ? GOLD_RGB : MATCHED_GREEN_RGB,
+    },
+    {
+      title: pdfLang === 'en' ? 'CENTRAL BAND 44-48' : 'FASCIA 44-48 (S/M/L)',
+      val: `${sizeAnalysis.centralBandActualPct.toFixed(1)}%`,
+      sub: `Benchmark ${sizeAnalysis.centralBandBenchmarkPct.toFixed(1)}% (${bandDelta >= 0 ? '+' : ''}${bandDelta.toFixed(1)} pp)`,
+      color: GOLD_RGB,
+    },
+  ];
+  const cardW = 43.5;
+  const cardGap = 2.66;
+  cards.forEach((c, idx) => {
+    const cx = 14 + idx * (cardW + cardGap);
+    doc.setFillColor(...CARD_BG_RGB);
+    doc.setDrawColor(...SOFT_BORDER_RGB);
+    doc.rect(cx, y, cardW, 20, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(...MUTED_RGB);
+    doc.text(pdfSafe(c.title), cx + 2.5, y + 4.8);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...c.color);
+    doc.text(pdfSafe(c.val), cx + 2.5, y + 11.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.1);
+    doc.setTextColor(...MUTED_RGB);
+    doc.text(pdfSafe(c.sub).slice(0, 32), cx + 2.5, y + 16.8);
+  });
+  y += 26;
+
+  // 2. Vector Chart: Curva Taglie (Bars = Actual %, Line = Ideal %, Optional Dashed Line = Sell-Out %)
+  y = ensurePmActiveSpace(doc, y, 78, sectionHeading, marketLabel, pdfLang);
+  const chartBoxH = 74;
+  doc.setFillColor(253, 252, 249);
+  doc.setDrawColor(...SOFT_BORDER_RGB);
+  doc.setLineWidth(0.3);
+  doc.rect(14, y, 182, chartBoxH, 'FD');
+
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(...NAVY_RGB);
   doc.text(
     pdfSafe(
-      `${pdfLang === 'en' ? 'Specification' : 'Specifica'}: ${selectedSpecLabel ?? 'All'}  |  ${pdfLang === 'en' ? 'Core 46 (M)' : 'Taglia 46 (M)'}: ${sizeAnalysis.coreSizeActualPct.toFixed(1)}% vs ${sizeAnalysis.coreSizeBenchmarkPct.toFixed(1)}%  |  ${pdfLang === 'en' ? 'Band 44-48' : 'Fascia 44-48'}: ${sizeAnalysis.centralBandActualPct.toFixed(1)}%`,
+      pdfLang === 'en'
+        ? 'Size Curve: Active Order vs. Ideal Curve'
+        : 'Curva Taglie: Ordine Attivo vs. Curva Ideale',
     ),
+    18,
+    y + 6.5,
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.8);
+  doc.setTextColor(...MUTED_RGB);
+  doc.text(
+    pdfSafe(`${pdfLang === 'en' ? 'Spec' : 'Specifica'}: ${specText} · 38 (XS) -> 50 (XL)`),
+    18,
+    y + 10.5,
+  );
+
+  // Legend top-right
+  let legX = sizeAnalysis.hasSellOutBenchmark ? 114 : 138;
+  doc.setFillColor(...NAVY_RGB);
+  doc.rect(legX, y + 4.2, 3, 3, 'F');
+  doc.setFontSize(6.6);
+  doc.setTextColor(...ESPRESSO_RGB);
+  doc.text(pdfLang === 'en' ? 'Order %' : 'Ordine %', legX + 4, y + 6.7);
+  legX += 20;
+
+  doc.setDrawColor(...CAMEL_RGB);
+  doc.setLineWidth(0.7);
+  doc.line(legX, y + 5.7, legX + 4, y + 5.7);
+  doc.setFillColor(...CAMEL_RGB);
+  doc.circle(legX + 2, y + 5.7, 0.9, 'F');
+  doc.text(pdfLang === 'en' ? 'Ideal %' : 'Ideale %', legX + 5.2, y + 6.7);
+
+  if (sizeAnalysis.hasSellOutBenchmark) {
+    legX += 20;
+    doc.setDrawColor(...SAGE_RGB);
+    doc.setLineWidth(0.7);
+    doc.setLineDashPattern([1.2, 0.8], 0);
+    doc.line(legX, y + 5.7, legX + 4, y + 5.7);
+    doc.setLineDashPattern([], 0);
+    doc.setFillColor(...SAGE_RGB);
+    doc.circle(legX + 2, y + 5.7, 0.9, 'F');
+    doc.text('Sell-Out %', legX + 5.2, y + 6.7);
+  }
+
+  const plotX = 27;
+  const plotY = y + 15;
+  const plotW = 163;
+  const plotH = 47;
+  const maxVal = Math.max(
+    30,
+    ...sizeAnalysis.points.map((p) =>
+      Math.max(p.actualPct, p.idealPct, p.sellOutPct ?? 0),
+    ),
+  );
+  const yTopPct = Math.ceil(maxVal / 10) * 10;
+  const stepPct = yTopPct <= 30 ? 5 : 10;
+
+  // Grid lines & Y labels
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.3);
+  for (let pv = 0; pv <= yTopPct; pv += stepPct) {
+    const gy = plotY + plotH - (pv / yTopPct) * plotH;
+    if (pv === 0) {
+      doc.setDrawColor(...CAMEL_RGB);
+      doc.setLineWidth(0.35);
+      doc.line(plotX, gy, plotX + plotW, gy);
+    } else {
+      doc.setDrawColor(225, 217, 204);
+      doc.setLineWidth(0.2);
+      doc.setLineDashPattern([1, 1], 0);
+      doc.line(plotX, gy, plotX + plotW, gy);
+      doc.setLineDashPattern([], 0);
+    }
+    doc.setTextColor(...MUTED_RGB);
+    doc.text(`${pv}%`, plotX - 2, gy + 1.8, {align: 'right'});
+  }
+
+  // Bars & point coordinates
+  const pts = sizeAnalysis.points;
+  if (pts.length > 0) {
+    const slotW = plotW / pts.length;
+    const barW = Math.min(13, slotW * 0.46);
+    const idealCoords: Array<{x: number; y: number; pct: number}> = [];
+    const sellOutCoords: Array<{x: number; y: number; pct: number}> = [];
+
+    pts.forEach((pt, idx) => {
+      const cx = plotX + (idx + 0.5) * slotW;
+      const barH = Math.max(0, (pt.actualPct / yTopPct) * plotH);
+      const barY = plotY + plotH - barH;
+
+      doc.setFillColor(...NAVY_RGB);
+      if (barH > 0.3) {
+        doc.rect(cx - barW / 2, barY, barW, barH, 'F');
+      }
+      if (pt.size === '46') {
+        doc.setDrawColor(...CAMEL_RGB);
+        doc.setLineWidth(0.45);
+        doc.rect(cx - barW / 2, barY, barW, Math.max(0.5, barH), 'D');
+      }
+
+      // Actual % above bar
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.2);
+      doc.setTextColor(...NAVY_RGB);
+      doc.text(`${pt.actualPct.toFixed(1)}%`, cx, Math.max(plotY + 2.5, barY - 1.5), {
+        align: 'center',
+      });
+
+      // X-axis label
+      doc.setFont('helvetica', pt.size === '46' ? 'bold' : 'normal');
+      doc.setFontSize(6.6);
+      doc.setTextColor(...(pt.size === '46' ? NAVY_RGB : ESPRESSO_RGB));
+      doc.text(pdfSafe(pt.sizeLabel), cx, plotY + plotH + 4.8, {align: 'center'});
+      if (pt.size === '46') {
+        doc.setFontSize(5.5);
+        doc.setTextColor(...GOLD_RGB);
+        doc.text('CORE', cx, plotY + plotH + 8.3, {align: 'center'});
+      }
+
+      idealCoords.push({
+        x: cx,
+        y: plotY + plotH - (pt.idealPct / yTopPct) * plotH,
+        pct: pt.idealPct,
+      });
+      if (sizeAnalysis.hasSellOutBenchmark && pt.sellOutPct !== null) {
+        sellOutCoords.push({
+          x: cx,
+          y: plotY + plotH - (pt.sellOutPct / yTopPct) * plotH,
+          pct: pt.sellOutPct,
+        });
+      }
+    });
+
+    // Draw Sell-Out dashed line
+    if (sellOutCoords.length > 0) {
+      doc.setDrawColor(...SAGE_RGB);
+      doc.setLineWidth(0.65);
+      doc.setLineDashPattern([1.6, 0.9], 0);
+      for (let i = 0; i < sellOutCoords.length - 1; i++) {
+        doc.line(
+          sellOutCoords[i].x,
+          sellOutCoords[i].y,
+          sellOutCoords[i + 1].x,
+          sellOutCoords[i + 1].y,
+        );
+      }
+      doc.setLineDashPattern([], 0);
+      for (const sc of sellOutCoords) {
+        doc.setFillColor(...SAGE_RGB);
+        doc.circle(sc.x, sc.y, 1.0, 'F');
+      }
+    }
+
+    // Draw Ideal Curve solid line
+    doc.setDrawColor(...CAMEL_RGB);
+    doc.setLineWidth(0.8);
+    for (let i = 0; i < idealCoords.length - 1; i++) {
+      doc.line(
+        idealCoords[i].x,
+        idealCoords[i].y,
+        idealCoords[i + 1].x,
+        idealCoords[i + 1].y,
+      );
+    }
+    for (const ic of idealCoords) {
+      doc.setFillColor(...CAMEL_RGB);
+      doc.circle(ic.x, ic.y, 1.15, 'F');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(5.8);
+      doc.setTextColor(...GOLD_RGB);
+      doc.text(`${ic.pct.toFixed(0)}%`, ic.x + 2.2, ic.y - 1.2);
+    }
+  }
+  doc.setLineWidth(0.2);
+  y += chartBoxH + 6;
+
+  // 3. Styled Automatic Alerts Cards
+  if (sizeAnalysis.alerts.length > 0) {
+    y = ensurePmActiveSpace(doc, y, 22, sectionHeading, marketLabel, pdfLang);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(11.5);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(
+      pdfLang === 'en' ? 'Automatic Size Curve Alerts' : 'Alert Automatici Curva Taglie',
+      14,
+      y,
+    );
+    doc.setDrawColor(...CAMEL_RGB);
+    doc.line(14, y + 1.5, 196, y + 1.5);
+    y += 5.5;
+
+    for (const alert of sizeAnalysis.alerts) {
+      const wrapped = doc.splitTextToSize(pdfSafe(alert.detail), 174) as string[];
+      const cardH = 8 + wrapped.length * 3.8 + 2.5;
+      y = ensurePmActiveSpace(doc, y, cardH + 2, sectionHeading, marketLabel, pdfLang);
+
+      const bg: [number, number, number] =
+        alert.severity === 'critical'
+          ? [254, 242, 242]
+          : alert.severity === 'warning'
+            ? [255, 249, 237]
+            : [239, 249, 243];
+      const border: [number, number, number] =
+        alert.severity === 'critical'
+          ? [252, 165, 165]
+          : alert.severity === 'warning'
+            ? [252, 211, 77]
+            : [134, 239, 172];
+      const accent: [number, number, number] =
+        alert.severity === 'critical'
+          ? [185, 28, 28]
+          : alert.severity === 'warning'
+            ? [180, 83, 9]
+            : [21, 128, 61];
+      const sevLabel =
+        alert.severity === 'critical'
+          ? pdfLang === 'en'
+            ? 'CRITICAL'
+            : 'CRITICO'
+          : alert.severity === 'warning'
+            ? pdfLang === 'en'
+              ? 'WARNING'
+              : 'ATTENZIONE'
+            : pdfLang === 'en'
+              ? 'OPTIMAL'
+              : 'OTTIMALE';
+
+      doc.setFillColor(...bg);
+      doc.setDrawColor(...border);
+      doc.setLineWidth(0.3);
+      doc.rect(14, y, 182, cardH, 'FD');
+      doc.setFillColor(...accent);
+      doc.rect(14, y, 2, cardH, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(...accent);
+      doc.text(pdfSafe(`${sevLabel} · ${alert.title}`), 18.5, y + 5.2);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.3);
+      doc.setTextColor(...ESPRESSO_RGB);
+      doc.text(wrapped, 18.5, y + 9.5);
+      y += cardH + 2.5;
+    }
+    y += 3;
+  }
+
+  // 4. Numeric Per-Size Breakdown Table
+  y = ensurePmActiveSpace(doc, y, 36, sectionHeading, marketLabel, pdfLang);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(...NAVY_RGB);
+  doc.text(
+    pdfLang === 'en' ? 'Per-Size Numeric Breakdown' : 'Dettaglio Numerico per Taglia',
     14,
     y,
   );
-  y += 7;
+  doc.setDrawColor(...CAMEL_RGB);
+  doc.line(14, y + 1.5, 196, y + 1.5);
+  y += 6;
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(7.5);
   doc.setTextColor(...CAMEL_RGB);
-  const sCols = [14, 38, 66, 98, 132, 168];
+  const sCols = sizeAnalysis.hasSellOutBenchmark
+    ? [14, 62, 88, 114, 142, 168, 196]
+    : [14, 68, 98, 130, 162, 196];
   doc.text(pdfLang === 'en' ? 'SIZE' : 'TAGLIA', sCols[0], y);
-  doc.text(pdfLang === 'en' ? 'UNITS' : 'PEZZI', sCols[1], y);
-  doc.text(pdfLang === 'en' ? 'ORDER %' : 'ORDINE %', sCols[2], y);
-  doc.text(pdfLang === 'en' ? 'IDEAL %' : 'IDEALE %', sCols[3], y);
-  doc.text(sizeAnalysis.hasSellOutBenchmark ? 'SELL-OUT %' : 'BENCHMARK %', sCols[4], y);
-  doc.text('DELTA (pp)', sCols[5], y);
+  doc.text(pdfLang === 'en' ? 'UNITS' : 'PEZZI', sCols[1], y, {align: 'right'});
+  doc.text(pdfLang === 'en' ? 'ORDER %' : 'ORDINE %', sCols[2], y, {align: 'right'});
+  doc.text(pdfLang === 'en' ? 'IDEAL %' : 'IDEALE %', sCols[3], y, {align: 'right'});
+  if (sizeAnalysis.hasSellOutBenchmark) {
+    doc.text('SELL-OUT %', sCols[4], y, {align: 'right'});
+    doc.text('BENCH %', sCols[5], y, {align: 'right'});
+    doc.text('DELTA (pp)', sCols[6], y, {align: 'right'});
+  } else {
+    doc.text('BENCHMARK %', sCols[4], y, {align: 'right'});
+    doc.text('DELTA (pp)', sCols[5], y, {align: 'right'});
+  }
   y += 5;
 
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...ESPRESSO_RGB);
+  doc.setFontSize(8);
   for (const pt of sizeAnalysis.points) {
-    y = ensurePmActiveSpace(doc, y, 5.2, sectionHeading, marketLabel, pdfLang);
-    doc.text(pdfSafe(pt.sizeLabel), sCols[0], y);
-    doc.text(pt.actualUnits.toLocaleString('it-IT'), sCols[1], y);
-    doc.text(`${pt.actualPct.toFixed(1)}%`, sCols[2], y);
-    doc.text(`${pt.idealPct.toFixed(1)}%`, sCols[3], y);
+    y = ensurePmActiveSpace(doc, y, 5.5, sectionHeading, marketLabel, pdfLang);
+    const isCore = pt.size === '46';
+    if (isCore) {
+      doc.setFillColor(250, 245, 235);
+      doc.rect(14, y - 3.6, 182, 5, 'F');
+    }
+    doc.setFont('helvetica', isCore ? 'bold' : 'normal');
+    doc.setTextColor(...NAVY_RGB);
     doc.text(
-      pt.sellOutPct !== null
-        ? `${pt.sellOutPct.toFixed(1)}%`
-        : `${pt.activeBenchmarkPct.toFixed(1)}%`,
-      sCols[4],
+      pdfSafe(`${pdfLang === 'en' ? 'Size' : 'Taglia'} ${pt.sizeLabel}${isCore ? ' · CORE' : ''}`),
+      sCols[0],
       y,
     );
-    doc.text(`${pt.deltaPct > 0 ? '+' : ''}${pt.deltaPct.toFixed(1)}`, sCols[5], y);
-    y += 4.8;
-  }
-
-  y += 4;
-  for (const alert of sizeAnalysis.alerts) {
-    y = ensurePmActiveSpace(doc, y, 12, sectionHeading, marketLabel, pdfLang);
+    doc.setTextColor(...ESPRESSO_RGB);
+    doc.text(pt.actualUnits.toLocaleString('it-IT'), sCols[1], y, {align: 'right'});
+    doc.text(`${pt.actualPct.toFixed(1)}%`, sCols[2], y, {align: 'right'});
+    doc.text(`${pt.idealPct.toFixed(1)}%`, sCols[3], y, {align: 'right'});
+    if (sizeAnalysis.hasSellOutBenchmark) {
+      doc.setTextColor(...SAGE_RGB);
+      doc.text(pt.sellOutPct !== null ? `${pt.sellOutPct.toFixed(1)}%` : '-', sCols[4], y, {
+        align: 'right',
+      });
+      doc.setTextColor(...MUTED_RGB);
+      doc.text(`${pt.activeBenchmarkPct.toFixed(1)}%`, sCols[5], y, {align: 'right'});
+    } else {
+      doc.setTextColor(...MUTED_RGB);
+      doc.text(`${pt.activeBenchmarkPct.toFixed(1)}%`, sCols[4], y, {align: 'right'});
+    }
+    const deltaCol = sizeAnalysis.hasSellOutBenchmark ? sCols[6] : sCols[5];
+    const deltaRgb =
+      pt.deltaPct <= -2 ? MISSING_RED_RGB : pt.deltaPct >= 2 ? GOLD_RGB : MATCHED_GREEN_RGB;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.2);
-    doc.setTextColor(...NAVY_RGB);
-    doc.text(pdfSafe(alert.title), 14, y);
-    y += 4.2;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.8);
-    doc.setTextColor(...MUTED_RGB);
-    const wrapped = doc.splitTextToSize(pdfSafe(alert.detail), 182) as string[];
-    doc.text(wrapped, 14, y);
-    y += wrapped.length * 4 + 2;
+    doc.setTextColor(...deltaRgb);
+    doc.text(`${pt.deltaPct > 0 ? '+' : ''}${pt.deltaPct.toFixed(1)} pt`, deltaCol, y, {
+      align: 'right',
+    });
+    y += 5.1;
   }
 
   return y;
@@ -2796,6 +3252,9 @@ function renderPmActiveColors(opts: {
   colorViewMode?: 'blocks' | 'codes';
   colorClassFilter?: string;
   colorSearch?: string;
+  clusterChartMetric?: 'value' | 'units';
+  clusterChartColorMode?: 'cluster' | 'variant';
+  selectedColorCluster?: string;
 }): number {
   const {
     doc,
@@ -2806,83 +3265,698 @@ function renderPmActiveColors(opts: {
     colorViewMode = 'blocks',
     colorClassFilter = 'all',
     colorSearch = '',
+    clusterChartMetric = 'value',
+    clusterChartColorMode = 'cluster',
+    selectedColorCluster = 'all',
   } = opts;
   let y = opts.y;
 
+  // 1. Traffic Light Diagnosis Banner
+  const tlStatus = colorAnalysis.trafficLight.status;
+  const tlBg: [number, number, number] =
+    tlStatus === 'green'
+      ? [239, 249, 243]
+      : tlStatus === 'red'
+        ? [254, 242, 242]
+        : [255, 249, 237];
+  const tlBorder: [number, number, number] =
+    tlStatus === 'green'
+      ? [134, 239, 172]
+      : tlStatus === 'red'
+        ? [252, 165, 165]
+        : [252, 211, 77];
+  const tlAccent: [number, number, number] =
+    tlStatus === 'green'
+      ? [21, 128, 61]
+      : tlStatus === 'red'
+        ? [185, 28, 28]
+        : [180, 83, 9];
+
+  const hintText =
+    pdfLang === 'en'
+      ? 'Recommended luxury balance: 65-75% Standard / 25-35% Fashion (excl. Block 9 Metals).'
+      : 'Target lusso consigliato: 65-75% Standard / 25-35% Fashion (escl. Blocco 9 Metalli).';
+  const tlLabelLines = doc.splitTextToSize(
+    pdfSafe(`${pdfLang === 'en' ? 'Color Traffic Light: ' : 'Semaforo Cromatico: '}${colorAnalysis.trafficLight.label}`),
+    122,
+  ) as string[];
+  const tlSummaryLines = doc.splitTextToSize(
+    pdfSafe(`${colorAnalysis.trafficLight.summary} ${hintText}`),
+    122,
+  ) as string[];
+  const bannerH = Math.max(22, 8 + tlLabelLines.length * 4.2 + tlSummaryLines.length * 3.8);
+
+  doc.setFillColor(...tlBg);
+  doc.setDrawColor(...tlBorder);
+  doc.setLineWidth(0.35);
+  doc.rect(14, y, 182, bannerH, 'FD');
+  doc.setFillColor(...tlAccent);
+  doc.rect(14, y, 2.2, bannerH, 'F');
+  doc.circle(20, y + 5.3, 1.5, 'F');
+
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
+  doc.setTextColor(...tlAccent);
+  doc.text(tlLabelLines, 23.5, y + 6.2);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.4);
+  doc.setTextColor(...ESPRESSO_RGB);
+  doc.text(tlSummaryLines, 23.5, y + 6.2 + tlLabelLines.length * 4.2);
+
+  // Right KPI block inside banner
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.4);
+  doc.setTextColor(...MUTED_RGB);
+  doc.text('STANDARD', 166, y + 6.2, {align: 'right'});
+  doc.text('FASHION', 192, y + 6.2, {align: 'right'});
+  doc.setFont('times', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(...NAVY_RGB);
+  doc.text(`${colorAnalysis.carryOverPct.toFixed(1)}%`, 166, y + 13.2, {align: 'right'});
+  doc.setTextColor(...GOLD_RGB);
+  doc.text(`${colorAnalysis.fashionPct.toFixed(1)}%`, 192, y + 13.2, {align: 'right'});
+  y += bannerH + 4;
+
+  // 2. Blocco 9 + Unclassified Strip
+  doc.setFillColor(...CARD_BG_RGB);
+  doc.setDrawColor(...SOFT_BORDER_RGB);
+  doc.setLineWidth(0.25);
+  doc.rect(14, y, 182, 9.5, 'FD');
+  doc.setFillColor(...CAMEL_RGB);
+  doc.rect(17.5, y + 3.2, 2.8, 2.8, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...NAVY_RGB);
+  const b9Text =
+    pdfLang === 'en'
+      ? `Block 9 (Metals/Acc. - excl. %): ${colorAnalysis.metalSummary.units.toLocaleString('en-US')} pcs · EUR ${Math.round(colorAnalysis.metalSummary.value).toLocaleString('en-US')} (${colorAnalysis.metalSummary.colorCount} codes)`
+      : `Blocco 9 (Metalli/Acc. - escl. %): ${colorAnalysis.metalSummary.units.toLocaleString('it-IT')} pz · EUR ${Math.round(colorAnalysis.metalSummary.value).toLocaleString('it-IT')} (${colorAnalysis.metalSummary.colorCount} codici)`;
+  doc.text(pdfSafe(b9Text), 22, y + 5.8);
+
+  if (colorAnalysis.unclassifiedSummary.colorCount > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(180, 83, 9);
+    const uncText =
+      pdfLang === 'en'
+        ? `To Classify: ${colorAnalysis.unclassifiedSummary.colorCount} codes (EUR ${Math.round(colorAnalysis.unclassifiedSummary.value).toLocaleString('en-US')})`
+        : `Da Classificare: ${colorAnalysis.unclassifiedSummary.colorCount} cod. (EUR ${Math.round(colorAnalysis.unclassifiedSummary.value).toLocaleString('it-IT')})`;
+    doc.text(pdfSafe(uncText), 192, y + 5.8, {align: 'right'});
+  }
+  y += 14;
+
+  // 3. Charts Row 1: Vector Donut Chart (left) + Stacked Column Budget Bar Chart (right)
+  y = ensurePmActiveSpace(doc, y, 78, sectionHeading, marketLabel, pdfLang);
+  const row1H = 74;
+  // Left Box: Donut Chart
+  doc.setFillColor(253, 252, 249);
+  doc.setDrawColor(...SOFT_BORDER_RGB);
+  doc.rect(14, y, 74, row1H, 'FD');
+  doc.setFont('times', 'bold');
+  doc.setFontSize(10.5);
   doc.setTextColor(...NAVY_RGB);
   doc.text(
-    pdfSafe(
-      `Standard ${colorAnalysis.carryOverPct.toFixed(1)}% / Fashion ${colorAnalysis.fashionPct.toFixed(1)}%  -  ${colorAnalysis.trafficLight.label}`,
-    ),
-    14,
-    y,
+    pdfSafe(pdfLang === 'en' ? 'Textile Split: Standard vs Fashion' : 'Mix Tessile: Standard vs Fashion'),
+    17.5,
+    y + 6,
   );
-  y += 5;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.8);
+  doc.setFontSize(6.5);
   doc.setTextColor(...MUTED_RGB);
-  const tlLines = doc.splitTextToSize(pdfSafe(colorAnalysis.trafficLight.summary), 182) as string[];
-  doc.text(tlLines, 14, y);
-  y += tlLines.length * 4 + 3;
+  doc.text(
+    pdfSafe(
+      `${pdfLang === 'en' ? 'Textile base' : 'Base tessile'}: EUR ${Math.round(colorAnalysis.textileBudget).toLocaleString('it-IT')} · ${colorAnalysis.textileUnits.toLocaleString('it-IT')} pz`,
+    ),
+    17.5,
+    y + 10,
+  );
 
+  const donutCx = 51;
+  const donutCy = y + 34;
+  if (colorAnalysis.textileBudget > 0) {
+    const carryDeg = (colorAnalysis.carryOverPct / 100) * 360;
+    const startDeg = -90;
+    if (carryDeg > 0.5) {
+      drawPdfDonutSector(doc, donutCx, donutCy, 8.8, 16, startDeg, startDeg + carryDeg, NAVY_RGB);
+    }
+    if (360 - carryDeg > 0.5) {
+      drawPdfDonutSector(doc, donutCx, donutCy, 8.8, 16, startDeg + carryDeg, startDeg + 360, CAMEL_RGB);
+    }
+    doc.setFillColor(253, 252, 249);
+    doc.circle(donutCx, donutCy, 8.6, 'F');
+    doc.setFont('times', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(`${colorAnalysis.carryOverPct.toFixed(0)}%`, donutCx, donutCy - 0.5, {align: 'center'});
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6);
+    doc.setTextColor(...GOLD_RGB);
+    doc.text(`vs ${colorAnalysis.fashionPct.toFixed(0)}%`, donutCx, donutCy + 3.2, {align: 'center'});
+  }
+
+  // Donut footer metrics
+  doc.setDrawColor(...SOFT_BORDER_RGB);
+  doc.line(17.5, y + 54.5, 84.5, y + 54.5);
+  doc.setFillColor(...NAVY_RGB);
+  doc.rect(18, y + 58, 2.5, 2.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.6);
+  doc.setTextColor(...NAVY_RGB);
+  doc.text(`Standard (${colorAnalysis.carryOverPct.toFixed(1)}%)`, 22, y + 60.2);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.3);
+  doc.setTextColor(...ESPRESSO_RGB);
+  doc.text(
+    `EUR ${Math.round(colorAnalysis.carryOverBudget).toLocaleString('it-IT')} · ${colorAnalysis.carryOverUnits} pz`,
+    22,
+    y + 64,
+  );
+
+  doc.setFillColor(...CAMEL_RGB);
+  doc.rect(18, y + 66.5, 2.5, 2.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.6);
+  doc.setTextColor(...GOLD_RGB);
+  doc.text(`Fashion (${colorAnalysis.fashionPct.toFixed(1)}%)`, 22, y + 68.7);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.3);
+  doc.setTextColor(...ESPRESSO_RGB);
+  doc.text(
+    `EUR ${Math.round(colorAnalysis.fashionBudget).toLocaleString('it-IT')} · ${colorAnalysis.fashionUnits} pz`,
+    22,
+    y + 72.2,
+  );
+
+  // Right Box: Stacked Column Budget Chart
+  const rightX = 91;
+  const rightW = 105;
+  doc.setFillColor(253, 252, 249);
+  doc.setDrawColor(...SOFT_BORDER_RGB);
+  doc.rect(rightX, y, rightW, row1H, 'FD');
+
+  doc.setFont('times', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(...NAVY_RGB);
+  const stackedTitle =
+    colorViewMode === 'blocks'
+      ? pdfLang === 'en'
+        ? 'Budget by Macro-Block'
+        : 'Budget per Macro-Blocco'
+      : pdfLang === 'en'
+        ? 'Budget by Color Family'
+        : 'Budget per Gruppo Cromatico';
+  doc.text(pdfSafe(stackedTitle), rightX + 3.5, y + 6);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.3);
+  doc.setTextColor(...MUTED_RGB);
+  doc.text(
+    pdfSafe(
+      colorViewMode === 'blocks'
+        ? pdfLang === 'en'
+          ? 'Real swatch fills · Standard + Fashion stack'
+          : 'Colori reali · Standard + Fashion sovrapposti'
+        : 'Standard (Navy) + Fashion (Camel)',
+    ),
+    rightX + 3.5,
+    y + 10,
+  );
+
+  const stackedRaw =
+    colorViewMode === 'blocks'
+      ? colorAnalysis.stackedByBlock
+      : colorAnalysis.stackedByGroup;
+  const sPlotX = rightX + 12;
+  const sPlotY = y + 15;
+  const sPlotW = rightW - 16;
+  const sPlotH = 42;
+  const maxStackEur = Math.max(
+    1000,
+    ...stackedRaw.map((item) => item.carryOverBudget + item.fashionBudget),
+  );
+  const niceStackMax = Math.ceil(maxStackEur / 2000) * 2000;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(5.8);
+  for (let step = 0; step <= 4; step++) {
+    const val = (niceStackMax * step) / 4;
+    const gy = sPlotY + sPlotH - (step / 4) * sPlotH;
+    if (step === 0) {
+      doc.setDrawColor(...CAMEL_RGB);
+      doc.setLineWidth(0.3);
+      doc.line(sPlotX, gy, sPlotX + sPlotW, gy);
+    } else {
+      doc.setDrawColor(225, 217, 204);
+      doc.setLineWidth(0.2);
+      doc.setLineDashPattern([1, 1], 0);
+      doc.line(sPlotX, gy, sPlotX + sPlotW, gy);
+      doc.setLineDashPattern([], 0);
+    }
+    doc.setTextColor(...MUTED_RGB);
+    const yTickLbl =
+      val >= 1000
+        ? `${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}k`
+        : `${Math.round(val)}`;
+    doc.text(yTickLbl, sPlotX - 1.5, gy + 1.5, {align: 'right'});
+  }
+
+  if (stackedRaw.length > 0) {
+    const slotW = sPlotW / stackedRaw.length;
+    const colW = Math.min(8.5, slotW * 0.62);
+    stackedRaw.forEach((item, idx) => {
+      const cx = sPlotX + (idx + 0.5) * slotW;
+      const totalVal = item.carryOverBudget + item.fashionBudget;
+      const carryH = (item.carryOverBudget / niceStackMax) * sPlotH;
+      const fashH = (item.fashionBudget / niceStackMax) * sPlotH;
+      const swatchStr =
+        'swatchHex' in item && typeof item.swatchHex === 'string'
+          ? item.swatchHex
+          : '';
+
+      const baseRgb =
+        colorViewMode === 'blocks' && swatchStr
+          ? hexToRgb(swatchStr)
+          : NAVY_RGB;
+      const topRgb =
+        colorViewMode === 'blocks' && swatchStr
+          ? item.carryOverBudget > 0
+            ? tintRgb(baseRgb, 0.35)
+            : baseRgb
+          : CAMEL_RGB;
+
+      if (carryH > 0.3) {
+        doc.setFillColor(...baseRgb);
+        doc.setDrawColor(168, 159, 145);
+        doc.setLineWidth(0.2);
+        doc.rect(cx - colW / 2, sPlotY + sPlotH - carryH, colW, carryH, 'FD');
+      }
+      if (fashH > 0.3) {
+        doc.setFillColor(...topRgb);
+        doc.setDrawColor(168, 159, 145);
+        doc.setLineWidth(0.2);
+        doc.rect(
+          cx - colW / 2,
+          sPlotY + sPlotH - carryH - fashH,
+          colW,
+          fashH,
+          'FD',
+        );
+      }
+
+      if (totalVal > 0) {
+        const totH = carryH + fashH;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.4);
+        doc.setTextColor(...ESPRESSO_RGB);
+        const lbl = totalVal >= 1000 ? `${(totalVal / 1000).toFixed(1)}k` : `${Math.round(totalVal)}`;
+        doc.text(lbl, cx, Math.max(sPlotY + 2, sPlotY + sPlotH - totH - 1.2), {
+          align: 'center',
+        });
+      }
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(5.5);
+      doc.setTextColor(...ESPRESSO_RGB);
+      const shortLbl = pdfSafe(item.group).replace(/^B\d+\s*·\s*/i, '').slice(0, 9);
+      doc.text(shortLbl, cx, sPlotY + sPlotH + 4.2, {align: 'center'});
+    });
+  }
+  doc.setLineWidth(0.2);
+  y += row1H + 6;
+
+  // 4. Full-Width Clustered Color Distribution Bar Chart (every color variant with true swatch fills)
+  const clusterEntries = colorAnalysis.clusteredEntries.filter((e) => {
+    if (selectedColorCluster !== 'all' && e.macroBlockId !== selectedColorCluster) {
+      return false;
+    }
+    return clusterChartMetric === 'value' ? e.value > 0 : e.units > 0;
+  });
+
+  if (clusterEntries.length > 0) {
+    y = ensurePmActiveSpace(doc, y, 26, sectionHeading, marketLabel, pdfLang);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(11.5);
+    doc.setTextColor(...NAVY_RGB);
+    const metricLabel =
+      clusterChartMetric === 'value'
+        ? 'Budget Wholesale (EUR)'
+        : pdfLang === 'en'
+          ? 'Units Ordered (pcs)'
+          : 'Quantita (pezzi)';
+    const modeLabel =
+      clusterChartColorMode === 'cluster'
+        ? pdfLang === 'en'
+          ? 'Macro-Cluster Color'
+          : 'Colore Macro-Cluster'
+        : pdfLang === 'en'
+          ? 'Single Variant Color'
+          : 'Colore Variante Singola';
+    doc.text(
+      pdfSafe(
+        pdfLang === 'en'
+          ? `Detailed Color Distribution (${clusterEntries.length}) - ${metricLabel}`
+          : `Distribuzione Cromatica Dettagliata (${clusterEntries.length}) - ${metricLabel}`,
+      ),
+      14,
+      y,
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(...MUTED_RGB);
+    doc.text(pdfSafe(modeLabel), 196, y, {align: 'right'});
+    doc.setDrawColor(...CAMEL_RGB);
+    doc.line(14, y + 1.5, 196, y + 1.5);
+    y += 5.5;
+
+    const maxMetric = Math.max(
+      1,
+      ...clusterEntries.map((e) => (clusterChartMetric === 'value' ? e.value : e.units)),
+    );
+    const barTrackX = 76;
+    const barTrackMaxW = 80;
+
+    for (const entry of clusterEntries) {
+      y = ensurePmActiveSpace(doc, y, 5.4, sectionHeading, marketLabel, pdfLang);
+      const hex =
+        clusterChartColorMode === 'cluster' ? entry.clusterSwatchHex : entry.swatchHex;
+      const barRgb = hexToRgb(hex);
+
+      // Swatch box
+      doc.setFillColor(...barRgb);
+      doc.setDrawColor(168, 159, 145);
+      doc.setLineWidth(0.2);
+      doc.rect(14, y - 2.9, 3.2, 3.2, 'FD');
+
+      // Color label
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.9);
+      doc.setTextColor(...ESPRESSO_RGB);
+      doc.text(pdfSafe(entry.colorName).slice(0, 28), 18.8, y);
+
+      // Background subtle track
+      doc.setFillColor(244, 240, 234);
+      doc.rect(barTrackX, y - 2.9, barTrackMaxW, 3.2, 'F');
+
+      const val = clusterChartMetric === 'value' ? entry.value : entry.units;
+      const bw = Math.max(0.8, (val / maxMetric) * barTrackMaxW);
+      doc.setFillColor(...barRgb);
+      doc.setDrawColor(150, 142, 130);
+      doc.rect(barTrackX, y - 2.9, bw, 3.2, 'FD');
+
+      // Metric value right-aligned
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.6);
+      doc.setTextColor(...NAVY_RGB);
+      const valStr =
+        clusterChartMetric === 'value'
+          ? `EUR ${Math.round(entry.value).toLocaleString('it-IT')} (${entry.budgetSharePct.toFixed(1)}%)`
+          : `${entry.units.toLocaleString('it-IT')} pz (${entry.budgetSharePct.toFixed(1)}%)`;
+      doc.text(pdfSafe(valStr), 196, y, {align: 'right'});
+      y += 4.7;
+    }
+    y += 4;
+  }
+
+  // 5. Integral Tables (Macro-Blocks Summary + Full Expanded Color Breakdown OR Single Codes)
+  const q = colorSearch.trim().toLowerCase();
   if (colorViewMode === 'codes') {
-    const q = colorSearch.trim().toLowerCase();
     const filteredCodes = colorAnalysis.entries.filter((c) => {
       if (colorClassFilter !== 'all' && c.classification !== colorClassFilter) return false;
       if (!q) return true;
       return (
         c.colorName.toLowerCase().includes(q) ||
         c.colorCode.toLowerCase().includes(q) ||
-        c.macroBlockTitle.toLowerCase().includes(q)
+        c.macroBlockTitle.toLowerCase().includes(q) ||
+        c.normalizedPrimary.toLowerCase().includes(q)
       );
     });
+    const hasSellOut = filteredCodes.some((c) => c.sellThroughPct !== undefined);
+
+    y = ensurePmActiveSpace(doc, y, 22, sectionHeading, marketLabel, pdfLang);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(11.5);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(
+      pdfSafe(
+        pdfLang === 'en'
+          ? `Single Color Codes Matrix (${filteredCodes.length})`
+          : `Matrice Codici Colore Singoli (${filteredCodes.length})`,
+      ),
+      14,
+      y,
+    );
+    doc.setDrawColor(...CAMEL_RGB);
+    doc.line(14, y + 1.5, 196, y + 1.5);
+    y += 5.8;
+
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.4);
+    doc.setFontSize(6.8);
     doc.setTextColor(...CAMEL_RGB);
     doc.text('COLOR CODE (JOOR)', 14, y);
-    doc.text('MACRO-BLOCK', 82, y);
-    doc.text('CLASS', 132, y);
-    doc.text('UNITS', 162, y, {align: 'right'});
-    doc.text('BUDGET EUR', 196, y, {align: 'right'});
-    y += 4.8;
+    doc.text('MACRO-BLOCK', 64, y);
+    doc.text(pdfLang === 'en' ? 'PRIMARY' : 'PRIMARIO', 102, y);
+    doc.text('CLASS', 124, y);
+    doc.text('SKU', 148, y, {align: 'right'});
+    doc.text(pdfLang === 'en' ? 'PCS' : 'PZ', 162, y, {align: 'right'});
+    doc.text('BUDGET EUR', 182, y, {align: 'right'});
+    doc.text(hasSellOut ? 'ST%' : '% TEX', 196, y, {align: 'right'});
+    y += 4.6;
+
     doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...ESPRESSO_RGB);
+    doc.setFontSize(6.9);
     for (const c of filteredCodes) {
       y = ensurePmActiveSpace(doc, y, 4.8, sectionHeading, marketLabel, pdfLang);
-      doc.text(pdfSafe(c.colorName).slice(0, 34), 14, y);
-      doc.text(pdfSafe(c.macroBlockTitle).slice(0, 24), 82, y);
-      doc.text(pdfSafe(c.classification.toUpperCase()), 132, y);
+      const swatchRgb = hexToRgb(c.swatchHex);
+      doc.setFillColor(...swatchRgb);
+      doc.setDrawColor(168, 159, 145);
+      doc.rect(14, y - 2.6, 2.6, 2.6, 'FD');
+
+      doc.setTextColor(...ESPRESSO_RGB);
+      doc.text(pdfSafe(c.colorName).slice(0, 24), 18, y);
+      doc.text(pdfSafe(c.macroBlockTitle).slice(0, 20), 64, y);
+      doc.text(pdfSafe(c.normalizedPrimary).slice(0, 12), 102, y);
+      doc.text(pdfSafe(c.classification.toUpperCase()).slice(0, 10), 124, y);
+      doc.text(String(c.skuCount), 148, y, {align: 'right'});
       doc.text(String(c.units), 162, y, {align: 'right'});
-      doc.text(Math.round(c.value).toLocaleString('it-IT'), 196, y, {align: 'right'});
+      doc.text(Math.round(c.value).toLocaleString('it-IT'), 182, y, {align: 'right'});
+      doc.text(
+        hasSellOut && c.sellThroughPct !== undefined
+          ? `${c.sellThroughPct.toFixed(0)}%`
+          : c.classification === 'metal'
+            ? '-'
+            : `${c.budgetSharePct.toFixed(1)}%`,
+        196,
+        y,
+        {align: 'right'},
+      );
       y += 4.4;
     }
   } else {
+    const filteredBlocks = colorAnalysis.macroBlocks.filter((b) => {
+      if (b.units === 0 && b.value === 0) return false;
+      if (
+        colorClassFilter === 'carryover' &&
+        b.carryOverBudget <= 0 &&
+        b.defaultClass !== 'carryover'
+      ) {
+        return false;
+      }
+      if (
+        colorClassFilter === 'fashion' &&
+        b.fashionBudget <= 0 &&
+        b.defaultClass !== 'fashion'
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        b.title.toLowerCase().includes(q) ||
+        b.entries.some(
+          (e) =>
+            e.colorName.toLowerCase().includes(q) ||
+            e.normalizedPrimary.toLowerCase().includes(q) ||
+            e.colorCode.toLowerCase().includes(q),
+        )
+      );
+    });
+
+    // 5a. Macro-Blocks Summary Table
+    y = ensurePmActiveSpace(doc, y, 24, sectionHeading, marketLabel, pdfLang);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(11.5);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(
+      pdfSafe(
+        pdfLang === 'en'
+          ? `Macro-Blocks Color Matrix (${filteredBlocks.length})`
+          : `Matrice Macro-Blocchi Cromatici (${filteredBlocks.length})`,
+      ),
+      14,
+      y,
+    );
+    doc.setDrawColor(...CAMEL_RGB);
+    doc.line(14, y + 1.5, 196, y + 1.5);
+    y += 5.8;
+
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
+    doc.setFontSize(7);
     doc.setTextColor(...CAMEL_RGB);
-    doc.text('MACRO-BLOCK', 14, y);
-    doc.text('CLASS', 92, y);
-    doc.text('VAR.', 122, y, {align: 'right'});
-    doc.text('UNITS', 142, y, {align: 'right'});
-    doc.text('BUDGET EUR', 170, y, {align: 'right'});
-    doc.text('% TEXTILE', 196, y, {align: 'right'});
+    doc.text('MACRO-BLOCCO', 14, y);
+    doc.text('CLASSE', 90, y);
+    doc.text('VAR.', 118, y, {align: 'right'});
+    doc.text('SKU', 132, y, {align: 'right'});
+    doc.text(pdfLang === 'en' ? 'PCS' : 'PEZZI', 150, y, {align: 'right'});
+    doc.text('BUDGET EUR', 176, y, {align: 'right'});
+    doc.text('% TEX.', 196, y, {align: 'right'});
     y += 4.8;
+
     doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...ESPRESSO_RGB);
-    for (const b of colorAnalysis.macroBlocks) {
-      if (b.units === 0 && b.value === 0) continue;
+    doc.setFontSize(7.3);
+    for (const b of filteredBlocks) {
       y = ensurePmActiveSpace(doc, y, 5, sectionHeading, marketLabel, pdfLang);
-      doc.text(pdfSafe(b.title).slice(0, 38), 14, y);
-      doc.text(pdfSafe(b.classificationState.toUpperCase()), 92, y);
-      doc.text(String(b.colorCount), 122, y, {align: 'right'});
-      doc.text(String(b.units), 142, y, {align: 'right'});
-      doc.text(Math.round(b.value).toLocaleString('it-IT'), 170, y, {align: 'right'});
-      doc.text(b.isMetalBlock ? 'Excl.' : `${b.budgetSharePct.toFixed(1)}%`, 196, y, {
-        align: 'right',
-      });
-      y += 4.6;
+      doc.setFillColor(...hexToRgb(b.swatchHex));
+      doc.setDrawColor(168, 159, 145);
+      doc.rect(14, y - 2.7, 2.8, 2.8, 'FD');
+
+      doc.setTextColor(...NAVY_RGB);
+      doc.setFont('helvetica', 'bold');
+      doc.text(pdfSafe(b.title).slice(0, 38), 18.5, y);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...ESPRESSO_RGB);
+      const clsTxt =
+        b.classificationState === 'carryover'
+          ? 'STANDARD'
+          : b.classificationState === 'fashion'
+            ? 'FASHION'
+            : b.classificationState === 'mixed'
+              ? pdfLang === 'en'
+                ? 'MIXED'
+                : 'MISTO'
+              : b.classificationState === 'metal'
+                ? pdfLang === 'en'
+                  ? 'METALS'
+                  : 'METALLI'
+                : 'DA CLASS.';
+      doc.text(clsTxt, 90, y);
+      doc.text(String(b.colorCount), 118, y, {align: 'right'});
+      doc.text(String(b.skuCount), 132, y, {align: 'right'});
+      doc.text(b.units.toLocaleString('it-IT'), 150, y, {align: 'right'});
+      doc.text(Math.round(b.value).toLocaleString('it-IT'), 176, y, {align: 'right'});
+      doc.text(
+        b.isMetalBlock ? (pdfLang === 'en' ? 'Excl.' : 'Escl.') : `${b.budgetSharePct.toFixed(1)}%`,
+        196,
+        y,
+        {align: 'right'},
+      );
+      y += 4.7;
+    }
+
+    // 5b. Unabridged Per-Block Detailed Color Codes (so zero accordion details are omitted!)
+    const blocksWithEntries = filteredBlocks.filter((b) => b.entries.length > 0);
+    if (blocksWithEntries.length > 0) {
+      y += 4;
+      y = ensurePmActiveSpace(doc, y, 22, sectionHeading, marketLabel, pdfLang);
+      doc.setFont('times', 'bold');
+      doc.setFontSize(11.5);
+      doc.setTextColor(...NAVY_RGB);
+      doc.text(
+        pdfSafe(
+          pdfLang === 'en'
+            ? 'Full Color Breakdown by Macro-Block'
+            : 'Dettaglio Integrale Codici Colore per Macro-Blocco',
+        ),
+        14,
+        y,
+      );
+      doc.setDrawColor(...CAMEL_RGB);
+      doc.line(14, y + 1.5, 196, y + 1.5);
+      y += 5.5;
+
+      for (const b of blocksWithEntries) {
+        const blockEntries = b.entries.filter((c) => {
+          if (colorClassFilter !== 'all' && c.classification !== colorClassFilter) {
+            return false;
+          }
+          if (!q) return true;
+          return (
+            c.colorName.toLowerCase().includes(q) ||
+            c.colorCode.toLowerCase().includes(q) ||
+            c.normalizedPrimary.toLowerCase().includes(q) ||
+            b.title.toLowerCase().includes(q)
+          );
+        });
+        if (blockEntries.length === 0) continue;
+
+        y = ensurePmActiveSpace(doc, y, 16, sectionHeading, marketLabel, pdfLang);
+        doc.setFillColor(248, 244, 236);
+        doc.setDrawColor(...CAMEL_RGB);
+        doc.setLineWidth(0.25);
+        doc.rect(14, y, 182, 6, 'FD');
+        doc.setFillColor(...hexToRgb(b.swatchHex));
+        doc.rect(16, y + 1.5, 3, 3, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(...NAVY_RGB);
+        doc.text(pdfSafe(`${b.title} (${blockEntries.length})`), 21, y + 4.1);
+        doc.setTextColor(...GOLD_RGB);
+        doc.text(
+          pdfSafe(
+            `EUR ${Math.round(b.value).toLocaleString('it-IT')} · ${b.units} pz`,
+          ),
+          194,
+          y + 4.1,
+          {align: 'right'},
+        );
+        y += 8.2;
+
+        const hasSellOut = blockEntries.some((c) => c.sellThroughPct !== undefined);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.5);
+        doc.setTextColor(...MUTED_RGB);
+        doc.text('CODICE COLORE', 16, y);
+        doc.text(pdfLang === 'en' ? 'PRIMARY' : 'PRIMARIO', 78, y);
+        doc.text('CLASSE', 110, y);
+        doc.text('SKU', 138, y, {align: 'right'});
+        doc.text('PZ', 152, y, {align: 'right'});
+        doc.text('EUR', 174, y, {align: 'right'});
+        doc.text(hasSellOut ? 'ST%' : '% TEX', 194, y, {align: 'right'});
+        y += 3.8;
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        for (const row of blockEntries) {
+          y = ensurePmActiveSpace(doc, y, 4.4, sectionHeading, marketLabel, pdfLang);
+          doc.setFillColor(...hexToRgb(row.swatchHex));
+          doc.setDrawColor(168, 159, 145);
+          doc.rect(16, y - 2.4, 2.3, 2.3, 'FD');
+          doc.setTextColor(...ESPRESSO_RGB);
+          doc.text(pdfSafe(row.colorName).slice(0, 30), 20, y);
+          doc.text(pdfSafe(row.normalizedPrimary).slice(0, 16), 78, y);
+          const rowCls =
+            row.classification === 'carryover'
+              ? 'STANDARD'
+              : row.classification === 'fashion'
+                ? 'FASHION'
+                : row.classification === 'metal'
+                  ? 'METALLI'
+                  : 'DA CLASS.';
+          doc.text(rowCls, 110, y);
+          doc.text(String(row.skuCount), 138, y, {align: 'right'});
+          doc.text(String(row.units), 152, y, {align: 'right'});
+          doc.text(Math.round(row.value).toLocaleString('it-IT'), 174, y, {align: 'right'});
+          doc.text(
+            hasSellOut && row.sellThroughPct !== undefined
+              ? `${row.sellThroughPct.toFixed(0)}%`
+              : row.classification === 'metal'
+                ? '-'
+                : `${row.budgetSharePct.toFixed(1)}%`,
+            194,
+            y,
+            {align: 'right'},
+          );
+          y += 4.1;
+        }
+        y += 2.5;
+      }
     }
   }
 
@@ -2891,6 +3965,7 @@ function renderPmActiveColors(opts: {
 
 export async function exportProductManagerPdf(params: {
   marketLabel: string;
+  retailerName?: string;
   sizeAnalysis: SizeCurveAnalysis;
   topBottomAnalysis?: TopBottomRatioAnalysis;
   colorAnalysis: ColorMatrixAnalysis;
@@ -2899,27 +3974,36 @@ export async function exportProductManagerPdf(params: {
   sellOutFileName?: string | null;
   lang?: PmLang;
   selectedSpecLabel?: string;
+  idealConfig?: IdealCurveConfig;
   filteredTopBottomSkus?: TopBottomSkuItem[];
   tbMacroFilter?: string;
   tbSkuSearch?: string;
   colorViewMode?: 'blocks' | 'codes';
   colorClassFilter?: string;
   colorSearch?: string;
+  clusterChartMetric?: 'value' | 'units';
+  clusterChartColorMode?: 'cluster' | 'variant';
+  selectedColorCluster?: string;
 }) {
   const {
     marketLabel,
+    retailerName,
     sizeAnalysis,
     topBottomAnalysis,
     colorAnalysis,
     sellOutFileName,
     lang = 'it',
     selectedSpecLabel,
+    idealConfig,
     filteredTopBottomSkus,
     tbMacroFilter = 'all',
     tbSkuSearch = '',
     colorViewMode = 'blocks',
     colorClassFilter = 'all',
     colorSearch = '',
+    clusterChartMetric = 'value',
+    clusterChartColorMode = 'cluster',
+    selectedColorCluster = 'all',
   } = params;
   // jsPDF built-in Helvetica/Times fonts only encode Latin WinAnsi; use English for Russian mode
   const pdfLang: 'it' | 'en' = lang === 'en' || lang === 'ru' ? 'en' : 'it';
@@ -2964,6 +4048,7 @@ export async function exportProductManagerPdf(params: {
     pdfLang,
     sizeAnalysis,
     selectedSpecLabel,
+    idealConfig,
   });
 
   // 3. C. Matrice Colore
@@ -2981,6 +4066,9 @@ export async function exportProductManagerPdf(params: {
     colorViewMode,
     colorClassFilter,
     colorSearch,
+    clusterChartMetric,
+    clusterChartColorMode,
+    selectedColorCluster,
   });
 
   if (sellOutFileName) {
@@ -2992,10 +4080,16 @@ export async function exportProductManagerPdf(params: {
     doc.text(pdfSafe(`Sell-Out Benchmark: ${sellOutFileName}`), 14, y);
   }
 
-  forceDownloadPdf(
-    doc,
-    `garderobe-product-manager-${sanitizeFilenameSlug(marketLabel)}.pdf`,
-  );
+  const cleanedRetailer = (retailerName || '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^\.+|\.+$/g, '')
+    .trim();
+  const pdfFilename = cleanedRetailer
+    ? `${cleanedRetailer}.pdf`
+    : `garderobe-product-manager-${sanitizeFilenameSlug(marketLabel)}.pdf`;
+
+  forceDownloadPdf(doc, pdfFilename);
 }
 
 export async function exportProductManagerActiveTabPdf(
@@ -3008,6 +4102,7 @@ export async function exportProductManagerActiveTabPdf(
     sellOutFileName,
     sizeAnalysis,
     selectedSpecLabel,
+    idealConfig,
     topBottomAnalysis,
     filteredTopBottomSkus,
     tbMacroFilter = 'all',
@@ -3016,6 +4111,9 @@ export async function exportProductManagerActiveTabPdf(
     colorViewMode = 'blocks',
     colorClassFilter = 'all',
     colorSearch = '',
+    clusterChartMetric = 'value',
+    clusterChartColorMode = 'cluster',
+    selectedColorCluster = 'all',
     depthAnalysis,
     filteredDepthSkus,
     whatIf,
@@ -3056,6 +4154,7 @@ export async function exportProductManagerActiveTabPdf(
       pdfLang,
       sizeAnalysis,
       selectedSpecLabel,
+      idealConfig,
     });
   } else if (activeTab === 'colors') {
     y = renderPmActiveColors({
@@ -3068,6 +4167,9 @@ export async function exportProductManagerActiveTabPdf(
       colorViewMode,
       colorClassFilter,
       colorSearch,
+      clusterChartMetric,
+      clusterChartColorMode,
+      selectedColorCluster,
     });
   } else if (activeTab === 'depth') {
     doc.setFont('helvetica', 'normal');
