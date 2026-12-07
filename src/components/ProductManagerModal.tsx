@@ -995,33 +995,43 @@ export function ProductManagerModal({
                         'en',
                       )
                     : colorAnalysis;
-                const pdfDepthAnalysis =
-                  lang === 'ru'
-                    ? analyzeDepthAndAssortment(
-                        orders,
-                        refRows,
-                        analysis,
-                        sellOutRows,
-                        'en',
-                      )
-                    : depthAnalysis;
                 const pdfTopBottomAnalysis =
                   lang === 'ru'
                     ? analyzeTopBottomRatio(orders, refRows, 'en', analysis)
                     : topBottomAnalysis;
-                const pdfWhatIf =
+                const pdfTopBottomFilteredSkus =
                   lang === 'ru'
-                    ? simulateLongTailReallocation(pdfDepthAnalysis, cutPercent)
-                    : whatIf;
+                    ? pdfTopBottomAnalysis.orderedSkus.filter((item) => {
+                        if (
+                          tbMacroFilter !== 'all' &&
+                          item.macroAnalisi !== tbMacroFilter
+                        ) {
+                          return false;
+                        }
+                        const q = tbSkuSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          item.styleName.toLowerCase().includes(q) ||
+                          item.styleNumber.toLowerCase().includes(q) ||
+                          item.colorName.toLowerCase().includes(q) ||
+                          item.sottogruppo.toLowerCase().includes(q)
+                        );
+                      })
+                    : filteredTopBottomSkus;
                 exportProductManagerPdf({
                   marketLabel,
                   sizeAnalysis: pdfSizeAnalysis,
                   topBottomAnalysis: pdfTopBottomAnalysis,
                   colorAnalysis: pdfColorAnalysis,
-                  depthAnalysis: pdfDepthAnalysis,
-                  whatIf: pdfWhatIf,
                   sellOutFileName: activeSellOut?.fileName ?? null,
                   lang: pdfLang,
+                  selectedSpecLabel: activeSpecOption.label,
+                  filteredTopBottomSkus: pdfTopBottomFilteredSkus,
+                  tbMacroFilter,
+                  tbSkuSearch,
+                  colorViewMode,
+                  colorClassFilter,
+                  colorSearch,
                 }).catch((err) => {
                   console.error(err);
                   toast.error(t.pdfErrorToast);

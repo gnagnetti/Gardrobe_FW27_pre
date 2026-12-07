@@ -56,12 +56,17 @@ export async function savePermanentReferenceRows(
       try {
         const tx = db.transaction(REF_IDB_STORE, 'readwrite');
         tx.objectStore(REF_IDB_STORE).put(rows, REF_IDB_KEY);
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(false);
+        tx.oncomplete = () => {
+          db.close();
+          resolve(true);
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve(false);
+        };
       } catch {
-        resolve(false);
-      } finally {
         db.close();
+        resolve(false);
       }
     });
   }
@@ -105,13 +110,18 @@ export async function loadPermanentReferenceRows(): Promise<{
       try {
         const tx = db.transaction(REF_IDB_STORE, 'readonly');
         const req = tx.objectStore(REF_IDB_STORE).get(REF_IDB_KEY);
-        req.onsuccess = () =>
-          resolve(Array.isArray(req.result) ? (req.result as RefRow[]) : null);
-        req.onerror = () => resolve(null);
+        req.onsuccess = () => {
+          const val = Array.isArray(req.result) ? (req.result as RefRow[]) : null;
+          db.close();
+          resolve(val);
+        };
+        req.onerror = () => {
+          db.close();
+          resolve(null);
+        };
       } catch {
-        resolve(null);
-      } finally {
         db.close();
+        resolve(null);
       }
     });
     if (idbRows && idbRows.length > 0) {
@@ -135,12 +145,17 @@ export async function clearPermanentReferenceRows(): Promise<void> {
       try {
         const tx = db.transaction(REF_IDB_STORE, 'readwrite');
         tx.objectStore(REF_IDB_STORE).delete(REF_IDB_KEY);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve();
+        };
       } catch {
-        resolve();
-      } finally {
         db.close();
+        resolve();
       }
     });
   }
@@ -814,12 +829,6 @@ const CUSTOMER_NAME_LABELS_TIER1 = new Set([
   'account',
   'retailer name',
   'retailer',
-  'buyer name',
-  'buyer',
-  'store name',
-  'store',
-  'shop name',
-  'shop',
   'business name',
   'sold to',
   'sold-to',
@@ -835,6 +844,15 @@ const CUSTOMER_NAME_LABELS_TIER1 = new Set([
   'customer details',
   'customer detail',
   'dettagli cliente',
+]);
+
+const CUSTOMER_NAME_LABELS_SECONDARY = new Set([
+  'buyer name',
+  'buyer',
+  'store name',
+  'store',
+  'shop name',
+  'shop',
 ]);
 
 const CUSTOMER_NAME_LABELS_TIER2 = new Set([
@@ -885,6 +903,7 @@ export function extractCustomerDetailsFromRows(
   options?: {isCustomerDetailsSheet?: boolean},
 ): {retailer: string; country: string} {
   let tier1Retailer = '';
+  let secondaryRetailer = '';
   let tier2Retailer = '';
   let plainSectionRetailer = '';
   let country = '';
@@ -923,6 +942,12 @@ export function extractCustomerDetailsFromRows(
         if (CUSTOMER_NAME_LABELS_TIER1.has(inlineLabel)) {
           if (!tier1Retailer && isUsableCustomerValue(inlineVal)) {
             tier1Retailer = inlineVal;
+          }
+          continue;
+        }
+        if (CUSTOMER_NAME_LABELS_SECONDARY.has(inlineLabel)) {
+          if (!secondaryRetailer && isUsableCustomerValue(inlineVal)) {
+            secondaryRetailer = inlineVal;
           }
           continue;
         }
@@ -983,6 +1008,16 @@ export function extractCustomerDetailsFromRows(
           const below = cleanStr((rawRows[r + 1] ?? [])[c]);
           if (isUsableCustomerValue(below)) tier1Retailer = below;
         }
+      } else if (CUSTOMER_NAME_LABELS_SECONDARY.has(label)) {
+        const found = pickNextRowValue();
+        if (!secondaryRetailer && found) {
+          secondaryRetailer = found;
+          continue;
+        }
+        if (!secondaryRetailer && options?.isCustomerDetailsSheet && r + 1 < limit) {
+          const below = cleanStr((rawRows[r + 1] ?? [])[c]);
+          if (isUsableCustomerValue(below)) secondaryRetailer = below;
+        }
       } else if (
         (inCustomerSection || options?.isCustomerDetailsSheet) &&
         CUSTOMER_NAME_LABELS_TIER2.has(label)
@@ -1030,7 +1065,7 @@ export function extractCustomerDetailsFromRows(
   }
 
   return {
-    retailer: tier1Retailer || tier2Retailer || plainSectionRetailer,
+    retailer: tier1Retailer || tier2Retailer || secondaryRetailer || plainSectionRetailer,
     country,
   };
 }
@@ -1453,6 +1488,17 @@ function parseOrderMatrix(
       subcategory: subcategoryVal,
     });
 
+    const rawRowRetailer = cleanStr(readCell(i, col.retailer, r));
+    const rowRetailer =
+      rawRowRetailer && !NON_CUSTOMER_VALUE_RE.test(rawRowRetailer)
+        ? rawRowRetailer
+        : '';
+    const rawRowCountry = cleanStr(readCell(i, col.country, r));
+    const rowCountry =
+      rawRowCountry && !NON_CUSTOMER_VALUE_RE.test(rawRowCountry)
+        ? rawRowCountry
+        : '';
+
     rows.push({
       styleNumber,
       rawStyleNumber,
@@ -1464,10 +1510,10 @@ function parseOrderMatrix(
       units,
       value,
       origValue,
-      retailer: cleanStr(readCell(i, col.retailer, r)) || sheetMeta.retailer || '—',
+      retailer: rowRetailer || sheetMeta.retailer || '—',
       category: categoryVal,
       subcategory: subcategoryVal,
-      country: cleanStr(readCell(i, col.country, r)) || sheetMeta.country || '—',
+      country: rowCountry || sheetMeta.country || '—',
       image,
       styleTag: cleanStr(readCell(i, col.styleTag, r)),
       drop: dropVal || undefined,

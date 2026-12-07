@@ -1127,6 +1127,11 @@ export function sanitizeSheetName(name: string): string {
   return cleaned || 'Report';
 }
 
+const workbookImageIdCache = new WeakMap<
+  ExcelJS.Workbook,
+  Map<string, number>
+>();
+
 async function embedWorkbookImage(
   wb: ExcelJS.Workbook,
   ws: ExcelJS.Worksheet,
@@ -1135,12 +1140,21 @@ async function embedWorkbookImage(
 ) {
   if (!src) return;
   try {
-    const img = await loadImageAsset(src);
-    if (img.placeholder) return;
-    const imageId = wb.addImage({
-      buffer: img.buffer,
-      extension: img.extension,
-    });
+    let urlToId = workbookImageIdCache.get(wb);
+    if (!urlToId) {
+      urlToId = new Map<string, number>();
+      workbookImageIdCache.set(wb, urlToId);
+    }
+    let imageId = urlToId.get(src);
+    if (imageId === undefined) {
+      const img = await loadImageAsset(src);
+      if (img.placeholder) return;
+      imageId = wb.addImage({
+        buffer: img.buffer,
+        extension: img.extension,
+      });
+      urlToId.set(src, imageId);
+    }
     ws.addImage(imageId, {
       tl: {col: 0.15, row: rowIndex - 1 + 0.1},
       ext: {width: 50, height: 50},
@@ -1205,6 +1219,16 @@ export async function exportGarderobeExcel(
   ];
   styleWorkbookHeader(ws);
 
+  const urlsToPreload = new Set<string>();
+  for (const look of looks) {
+    const lookImgSrc = look.fotolook || look.lookPhoto;
+    if (lookImgSrc) urlsToPreload.add(lookImgSrc);
+    for (const item of look.items) {
+      if (item.ref.photo) urlsToPreload.add(item.ref.photo);
+    }
+  }
+  await preloadImageAssets([...urlsToPreload], 12);
+
   let rowIndex = 2;
   for (const look of looks) {
     const lookImgSrc = look.fotolook || look.lookPhoto;
@@ -1265,6 +1289,12 @@ export async function exportTableExcel(
     ...columns.map((col, idx) => ({header: col, key: `c${idx}`, width: 22})),
   ];
   styleWorkbookHeader(ws);
+
+  const tableUrls = new Set<string>();
+  for (const r of rows) {
+    if (r.image) tableUrls.add(r.image);
+  }
+  await preloadImageAssets([...tableUrls], 12);
 
   let rowIndex = 2;
   for (const r of rows) {
@@ -1327,6 +1357,20 @@ export async function exportFullExcel(
     look.lookPhoto ||
     look.items.find((i) => i.ref.photo)?.ref.photo ||
     '';
+
+  const fullExcelUrls = new Set<string>();
+  for (const gr of analysis.garderobes) {
+    const u = gr.looks.map(getLookPhoto).find(Boolean);
+    if (u) fullExcelUrls.add(u);
+  }
+  for (const look of analysis.looks) {
+    const u = getLookPhoto(look);
+    if (u) fullExcelUrls.add(u);
+  }
+  for (const ord of orders) {
+    if (ord.image) fullExcelUrls.add(ord.image);
+  }
+  await preloadImageAssets([...fullExcelUrls], 12);
 
   const grSheet = wb.addWorksheet('Garderobes');
   grSheet.columns = [
@@ -1463,423 +1507,36 @@ export async function exportFullExcel(
 const NAVY_RGB: [number, number, number] = [27, 42, 74];
 const CAMEL_RGB: [number, number, number] = [182, 141, 76];
 
-function drawPmHeader(doc: jsPDF, marketLabel: string, pdfLang: 'it' | 'en') {
-  doc.setFillColor(...NAVY_RGB);
-  doc.rect(0, 0, 210, 28, 'F');
-  doc.setTextColor(251, 249, 245);
-  doc.setFont('times', 'normal');
-  doc.setFontSize(20);
-  doc.text(
-    pdfLang === 'en'
-      ? 'Product Manager · FW27 Strategic Diagnosis'
-      : 'Product Manager · Diagnosi Strategica FW27',
-    14,
-    14,
-  );
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(...CAMEL_RGB);
-  doc.text(
-    pdfLang === 'en'
-      ? `LUXURY FASHION / EXTRA-FINE KNITWEAR  ·  SCOPE: ${marketLabel.toUpperCase()}`
-      : `MODA LUSSO / MAGLIERIA EXTRA FINE  ·  PERIMETRO: ${marketLabel.toUpperCase()}`,
-    14,
-    22,
-  );
-  doc.setTextColor(215, 208, 196);
-  doc.text(
-    new Date().toLocaleDateString(pdfLang === 'en' ? 'en-GB' : 'it-IT'),
-    196,
-    22,
-    {align: 'right'},
-  );
-  doc.setTextColor(...ESPRESSO_RGB);
-}
-
-function ensurePmSpace(
-  doc: jsPDF,
-  y: number,
-  needed: number,
-  marketLabel: string,
-  pdfLang: 'it' | 'en',
-): number {
-  if (y + needed > 282) {
-    doc.addPage();
-    drawPmHeader(doc, marketLabel, pdfLang);
-    return 38;
-  }
-  return y;
-}
-
-export async function exportProductManagerPdf(params: {
-  marketLabel: string;
-  sizeAnalysis: SizeCurveAnalysis;
-  topBottomAnalysis?: TopBottomRatioAnalysis;
-  colorAnalysis: ColorMatrixAnalysis;
-  depthAnalysis: DepthAssortmentAnalysis;
-  whatIf: WhatIfSimulationResult;
-  sellOutFileName?: string | null;
-  lang?: PmLang;
-}) {
-  const {
-    marketLabel,
-    sizeAnalysis,
-    topBottomAnalysis,
-    colorAnalysis,
-    depthAnalysis,
-    whatIf,
-    sellOutFileName,
-    lang = 'it',
-  } = params;
-  // jsPDF built-in Helvetica/Times fonts only encode Latin WinAnsi; use English for Russian mode
-  const pdfLang: 'it' | 'en' = lang === 'en' || lang === 'ru' ? 'en' : 'it';
-
-  const doc = new jsPDF({unit: 'mm', format: 'a4', compress: true});
-  drawPmHeader(doc, marketLabel, pdfLang);
-  let y = 38;
-
-  // Executive KPI Summary
-  doc.setFont('times', 'bold');
-  doc.setFontSize(13);
-  doc.setTextColor(...NAVY_RGB);
-  doc.text(
-    pdfLang === 'en'
-      ? 'Executive Collection Summary'
-      : 'Sintesi Esecutiva Collezione',
-    14,
-    y,
-  );
-  y += 6;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(...ESPRESSO_RGB);
-  const kpiLines =
-    pdfLang === 'en'
-      ? [
-          `FW27 Budget in scope: EUR ${Math.round(colorAnalysis.totalBudget).toLocaleString('en-US')}  (${colorAnalysis.totalUnits.toLocaleString('en-US')} pcs across ${depthAnalysis.totalSkus} SKUs)`,
-          `Core size 46 (M): ${sizeAnalysis.coreSizeActualPct.toFixed(1)}% actual vs ${sizeAnalysis.coreSizeBenchmarkPct.toFixed(1)}% benchmark (band 44-48: ${sizeAnalysis.centralBandActualPct.toFixed(1)}%)`,
-          `Color Balance: Standard ${colorAnalysis.carryOverPct.toFixed(1)}% / Fashion ${colorAnalysis.fashionPct.toFixed(1)}%  -  ${colorAnalysis.trafficLight.label}`,
-          `Average depth: ${depthAnalysis.avgDepthGlobal.toFixed(1)} pcs/size  |  High-Risk Broken-Size SKUs: ${depthAnalysis.highRiskCount} (${depthAnalysis.highRiskValueSharePct.toFixed(1)}% budget)`,
-        ]
-      : [
-          `Budget FW27 in analisi: EUR ${Math.round(colorAnalysis.totalBudget).toLocaleString('it-IT')}  (${colorAnalysis.totalUnits.toLocaleString('it-IT')} pz su ${depthAnalysis.totalSkus} SKU)`,
-          `Taglia baricentro 46 (M): ${sizeAnalysis.coreSizeActualPct.toFixed(1)}% attuale vs ${sizeAnalysis.coreSizeBenchmarkPct.toFixed(1)}% benchmark (fascia 44-48: ${sizeAnalysis.centralBandActualPct.toFixed(1)}%)`,
-          `Equilibrio Colore: Standard ${colorAnalysis.carryOverPct.toFixed(1)}% / Fashion ${colorAnalysis.fashionPct.toFixed(1)}%  —  ${colorAnalysis.trafficLight.label}`,
-          `Profondita media: ${depthAnalysis.avgDepthGlobal.toFixed(1)} pz/taglia  |  SKU a Rischio Broken Sizes: ${depthAnalysis.highRiskCount} (${depthAnalysis.highRiskValueSharePct.toFixed(1)}% budget)`,
-        ];
-  if (sellOutFileName) {
-    kpiLines.push(
-      pdfLang === 'en'
-        ? `Live Sell-Out benchmark active from file: ${sellOutFileName}`
-        : `Benchmark Sell-Out attivo da file storico: ${sellOutFileName}`,
-    );
-  }
-  for (const line of kpiLines) {
-    const wrapped = doc.splitTextToSize(`•  ${line}`, 182) as string[];
-    y = ensurePmSpace(doc, y, wrapped.length * 4.6 + 2, marketLabel, pdfLang);
-    doc.text(wrapped, 14, y);
-    y += wrapped.length * 4.6 + 1;
-  }
-  y += 4;
-
-  // Section A — Size Curve
-  y = ensurePmSpace(doc, y, 56, marketLabel, pdfLang);
-  doc.setFont('times', 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(...NAVY_RGB);
-  doc.text(pdfLang === 'en' ? 'A. Size Curve' : 'A. Curva Taglie', 14, y);
-  doc.setDrawColor(...CAMEL_RGB);
-  doc.line(14, y + 1.5, 196, y + 1.5);
-  y += 7;
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(...CAMEL_RGB);
-  const sCols = [14, 34, 58, 86, 118, 152];
-  doc.text(pdfLang === 'en' ? 'SIZE' : 'TAGLIA', sCols[0], y);
-  doc.text(pdfLang === 'en' ? 'UNITS' : 'PEZZI', sCols[1], y);
-  doc.text(pdfLang === 'en' ? 'ORDER %' : 'ORDINE %', sCols[2], y);
-  doc.text(pdfLang === 'en' ? 'IDEAL %' : 'IDEALE %', sCols[3], y);
-  doc.text(sizeAnalysis.hasSellOutBenchmark ? 'SELL-OUT %' : 'BENCHMARK %', sCols[4], y);
-  doc.text('DELTA (pp)', sCols[5], y);
-  y += 5;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...ESPRESSO_RGB);
-  for (const pt of sizeAnalysis.points) {
-    doc.text(pt.sizeLabel, sCols[0], y);
-    doc.text(pt.actualUnits.toLocaleString('it-IT'), sCols[1], y);
-    doc.text(`${pt.actualPct.toFixed(1)}%`, sCols[2], y);
-    doc.text(`${pt.idealPct.toFixed(1)}%`, sCols[3], y);
-    doc.text(
-      pt.sellOutPct !== null
-        ? `${pt.sellOutPct.toFixed(1)}%`
-        : `${pt.activeBenchmarkPct.toFixed(1)}%`,
-      sCols[4],
-      y,
-    );
-    doc.text(`${pt.deltaPct > 0 ? '+' : ''}${pt.deltaPct.toFixed(1)}`, sCols[5], y);
-    y += 4.6;
-  }
-
-  y += 2;
-  for (const alert of sizeAnalysis.alerts) {
-    y = ensurePmSpace(doc, y, 11, marketLabel, pdfLang);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(
-      alert.severity === 'critical' ? 185 : alert.severity === 'warning' ? 180 : 21,
-      alert.severity === 'critical' ? 28 : alert.severity === 'warning' ? 83 : 128,
-      alert.severity === 'critical' ? 28 : alert.severity === 'warning' ? 9 : 61,
-    );
-    doc.text(alert.title, 14, y);
-    y += 4;
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...MUTED_RGB);
-    const wrapped = doc.splitTextToSize(alert.detail, 180) as string[];
-    doc.text(wrapped, 14, y);
-    y += wrapped.length * 4 + 1.5;
-  }
-
-  if (topBottomAnalysis) {
-    y = ensurePmSpace(doc, y, 54, marketLabel, pdfLang);
-    y += 3;
-    doc.setFont('times', 'bold');
-    doc.setFontSize(12);
-    doc.setTextColor(...NAVY_RGB);
-    doc.text(
-      pdfLang === 'en'
-        ? 'B. Top / Bottom Ratio (SKU vs. 1.57 Benchmark)'
-        : 'B. Rapporto Top / Bottom (SKU vs. Target 1,57)',
-      14,
-      y,
-    );
-    doc.setDrawColor(...CAMEL_RGB);
-    doc.line(14, y + 1.5, 196, y + 1.5);
-    y += 7;
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(...ESPRESSO_RGB);
-    const ratioStr =
-      topBottomAnalysis.orderTopBottomSkuRatio !== null
-        ? topBottomAnalysis.orderTopBottomSkuRatio.toFixed(2)
-        : 'N/A';
-    const tbSummary =
-      pdfLang === 'en'
-        ? `Ordered SKUs: ${topBottomAnalysis.orderTopSkus} TOP / ${topBottomAnalysis.orderBottomSkus} BOTTOM = ${ratioStr}  (Recommended Target: 1.57)`
-        : `SKU Ordinati: ${topBottomAnalysis.orderTopSkus} TOP / ${topBottomAnalysis.orderBottomSkus} BOTTOM = ${ratioStr}  (Target Consigliato: 1,57)`;
-    doc.text(tbSummary, 14, y);
-    y += 4.5;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...MUTED_RGB);
-    const actLines = doc.splitTextToSize(
-      `${topBottomAnalysis.diagnosisTitle} — ${topBottomAnalysis.primaryActionText}`,
-      182,
-    ) as string[];
-    doc.text(actLines, 14, y);
-    y += actLines.length * 4 + 2;
-
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(...CAMEL_RGB);
-    doc.text('MACRO ANALISI', 14, y);
-    doc.text(pdfLang === 'en' ? 'ORD. SKUs' : 'SKU ORD.', 68, y);
-    doc.text('ORD. %', 94, y);
-    doc.text(pdfLang === 'en' ? 'CAT. SKUs' : 'SKU COLL.', 116, y);
-    doc.text('CAT. %', 142, y);
-    doc.text(pdfLang === 'en' ? 'UNITS' : 'PEZZI', 164, y);
-    doc.text('BUDGET EUR', 180, y);
-    y += 5;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...ESPRESSO_RGB);
-    for (const m of topBottomAnalysis.macroBreakdown) {
-      if (m.orderSkus === 0 && m.catalogSkus === 0) continue;
-      y = ensurePmSpace(doc, y, 5.5, marketLabel, pdfLang);
-      doc.text(m.label, 14, y);
-      doc.text(String(m.orderSkus), 68, y);
-      doc.text(`${m.orderSkuPct.toFixed(1)}%`, 94, y);
-      doc.text(String(m.catalogSkus), 116, y);
-      doc.text(`${m.catalogSharePct.toFixed(1)}%`, 142, y);
-      doc.text(String(m.orderUnits), 164, y);
-      doc.text(Math.round(m.orderValue).toLocaleString('it-IT'), 180, y);
-      y += 4.4;
-    }
-
-    if (topBottomAnalysis.orderedGarderobeBlocks.length > 0) {
-      y += 4;
-      y = await renderTopBottomGarderobeBlocks({
-        doc,
-        y,
-        blocks: topBottomAnalysis.orderedGarderobeBlocks,
-        priorityMacro: topBottomAnalysis.recommendedPriorityMacro,
-        pdfLang,
-        checkSpace: (currY, needed) =>
-          ensurePmSpace(doc, currY, needed, marketLabel, pdfLang),
-      });
-    }
-  }
-
-  // Section C — Color Matrix (Macro-Blocks)
-  y = ensurePmSpace(doc, y, 50, marketLabel, pdfLang);
-  y += 3;
-  doc.setFont('times', 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(...NAVY_RGB);
-  doc.text(
-    pdfLang === 'en'
-      ? 'C. Color Matrix — Macro-Blocks (Standard vs. Fashion)'
-      : 'C. Matrice Colore — Macro-Blocchi (Standard vs. Fashion)',
-    14,
-    y,
-  );
-  doc.setDrawColor(...CAMEL_RGB);
-  doc.line(14, y + 1.5, 196, y + 1.5);
-  y += 7;
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(...ESPRESSO_RGB);
-  const tlLabelLines = doc.splitTextToSize(colorAnalysis.trafficLight.label, 182) as string[];
-  y = ensurePmSpace(doc, y, tlLabelLines.length * 4.3 + 2, marketLabel, pdfLang);
-  doc.text(tlLabelLines, 14, y);
-  y += tlLabelLines.length * 4.3 + 0.5;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(...MUTED_RGB);
-  const tlSummaryLines = doc.splitTextToSize(colorAnalysis.trafficLight.summary, 182) as string[];
-  y = ensurePmSpace(doc, y, tlSummaryLines.length * 4 + 2, marketLabel, pdfLang);
-  doc.text(tlSummaryLines, 14, y);
-  y += tlSummaryLines.length * 4 + 1;
-  if (colorAnalysis.metalSummary.units > 0 || colorAnalysis.metalSummary.value > 0) {
-    const metalText =
-      pdfLang === 'en'
-        ? `Block 9 (Accessories & Metals - excl. textile %): ${colorAnalysis.metalSummary.units} pcs · EUR ${Math.round(colorAnalysis.metalSummary.value).toLocaleString('en-US')} (${colorAnalysis.metalSummary.colorCount} variants)`
-        : `Blocco 9 (Accessori & Metalli - escluso % tessile): ${colorAnalysis.metalSummary.units} pz · EUR ${Math.round(colorAnalysis.metalSummary.value).toLocaleString('it-IT')} (${colorAnalysis.metalSummary.colorCount} varianti)`;
-    const metalLines = doc.splitTextToSize(metalText, 182) as string[];
-    y = ensurePmSpace(doc, y, metalLines.length * 4 + 2, marketLabel, pdfLang);
-    doc.text(metalLines, 14, y);
-    y += metalLines.length * 4 + 1;
-  }
-  y += 1.5;
-
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...CAMEL_RGB);
-  doc.text(pdfLang === 'en' ? 'MACRO-BLOCK' : 'MACRO-BLOCCO', 14, y);
-  doc.text(pdfLang === 'en' ? 'CLASS' : 'CLASSE', 82, y);
-  doc.text('VAR.', 112, y);
-  doc.text(pdfLang === 'en' ? 'UNITS' : 'PEZZI', 126, y);
-  doc.text('BUDGET EUR', 146, y);
-  doc.text(pdfLang === 'en' ? '% TEXTILE' : '% TESSILE', 176, y);
-  y += 5;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...ESPRESSO_RGB);
-  for (const b of colorAnalysis.macroBlocks) {
-    if (b.units === 0 && b.value === 0) continue;
-    y = ensurePmSpace(doc, y, 6, marketLabel, pdfLang);
-    const clsText =
-      b.classificationState === 'carryover'
-        ? 'Standard'
-        : b.classificationState === 'fashion'
-          ? 'Fashion'
-          : b.classificationState === 'mixed'
-            ? pdfLang === 'en'
-              ? 'Mixed'
-              : 'Misto'
-            : b.classificationState === 'metal'
-              ? pdfLang === 'en'
-                ? 'Metals (Excl.)'
-                : 'Metalli (Escl.)'
-              : pdfLang === 'en'
-                ? 'To Classify'
-                : 'Da Classificare';
-    doc.text(b.title.slice(0, 36), 14, y);
-    doc.text(clsText, 82, y);
-    doc.text(String(b.colorCount), 112, y);
-    doc.text(String(b.units), 126, y);
-    doc.text(Math.round(b.value).toLocaleString('it-IT'), 146, y);
-    doc.text(
-      b.isMetalBlock ? (pdfLang === 'en' ? 'Excl.' : 'Escl.') : `${b.budgetSharePct.toFixed(1)}%`,
-      176,
-      y,
-    );
-    y += 4.6;
-  }
-
-  // Section C — Depth vs Width & What-If Simulator
-  y = ensurePmSpace(doc, y, 52, marketLabel, pdfLang);
-  y += 4;
-  doc.setFont('times', 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(...NAVY_RGB);
-  doc.text(
-    pdfLang === 'en'
-      ? 'D. Depth vs. Width & Broken-Sizes Risk'
-      : 'D. Profondita vs. Ampiezza & Rischio Broken Sizes',
-    14,
-    y,
-  );
-  doc.setDrawColor(...CAMEL_RGB);
-  doc.line(14, y + 1.5, 196, y + 1.5);
-  y += 7;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(...ESPRESSO_RGB);
-  const whatIfLine1 = doc.splitTextToSize(
-    pdfLang === 'en'
-      ? `Active What-If Simulator: ${whatIf.cutPercent}% long-tail trim (${whatIf.skusCutCount} SKUs) -> Released budget EUR ${Math.round(whatIf.freedBudget).toLocaleString('en-US')}`
-      : `Simulatore What-If attivo: taglio ${whatIf.cutPercent}% coda lunga (${whatIf.skusCutCount} SKU) -> Budget liberato EUR ${Math.round(whatIf.freedBudget).toLocaleString('it-IT')}`,
-    182,
-  ) as string[];
-  y = ensurePmSpace(doc, y, whatIfLine1.length * 4.4 + 2, marketLabel, pdfLang);
-  doc.text(whatIfLine1, 14, y);
-  y += whatIfLine1.length * 4.4 + 0.8;
-  const whatIfLine2 = doc.splitTextToSize(
-    pdfLang === 'en'
-      ? `Iconics impact: avg depth from ${whatIf.beforeAvgDepthIconic.toFixed(1)} to ${whatIf.afterAvgDepthIconic.toFixed(1)} pcs/size · High-Risk SKUs from ${whatIf.beforeHighRiskCount} to ${whatIf.afterHighRiskCount}`
-      : `Impatto sui Capi Iconici: profondita media da ${whatIf.beforeAvgDepthIconic.toFixed(1)} a ${whatIf.afterAvgDepthIconic.toFixed(1)} pz/tg · SKU Alto Rischio da ${whatIf.beforeHighRiskCount} a ${whatIf.afterHighRiskCount}`,
-    182,
-  ) as string[];
-  y = ensurePmSpace(doc, y, whatIfLine2.length * 4.4 + 4, marketLabel, pdfLang);
-  doc.text(whatIfLine2, 14, y);
-  y += whatIfLine2.length * 4.4 + 3;
-
-  const highRiskList = depthAnalysis.skus.filter((s) => s.risk === 'high').slice(0, 12);
-  if (highRiskList.length > 0) {
-    y = ensurePmSpace(doc, y, 12, marketLabel, pdfLang);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(...CAMEL_RGB);
-    doc.text(pdfLang === 'en' ? 'STYLE / COLOR' : 'MODELLO / COLORE', 14, y);
-    doc.text('VAR.', 84, y);
-    doc.text(pdfLang === 'en' ? '46/48 (PCS)' : '46/48 (PZ)', 98, y);
-    doc.text(pdfLang === 'en' ? 'DEPTH' : 'PROF.', 120, y);
-    doc.text(pdfLang === 'en' ? 'RECOMMENDED ACTION' : 'AZIONE CONSIGLIATA', 136, y);
-    y += 5;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...ESPRESSO_RGB);
-    for (const sku of highRiskList) {
-      y = ensurePmSpace(doc, y, 6, marketLabel, pdfLang);
-      doc.text(`${sku.styleName} · ${sku.colorName}`.slice(0, 34), 14, y);
-      doc.text(String(sku.optionVariants), 84, y);
-      doc.text(`${sku.size46Qty.toFixed(1)} / ${sku.size48Qty.toFixed(1)}`, 98, y);
-      doc.text(`${sku.avgDepthPerSize.toFixed(1)}`, 120, y);
-      doc.text(sku.recommendation.slice(0, 34), 136, y);
-      y += 4.6;
-    }
-  }
-
-  forceDownloadPdf(
-    doc,
-    `garderobe-product-manager-${sanitizeFilenameSlug(marketLabel)}.pdf`,
-  );
-}
+const PM_TAB_TITLES: Record<
+  PmActiveTabId,
+  {it: string; en: string; slug: string}
+> = {
+  sizes: {
+    it: 'A. Curva Taglie — Stampa Vista Attiva',
+    en: 'A. Size Curve — Active View Printout',
+    slug: 'curva-taglie',
+  },
+  topBottom: {
+    it: 'B. Rapporto Top / Bottom (SKU) — Stampa Analisi',
+    en: 'B. Top / Bottom Ratio (SKU) — Analysis Printout',
+    slug: 'rapporto-top-bottom',
+  },
+  colors: {
+    it: 'C. Matrice Colore (Macro-Blocchi & SKU)',
+    en: 'C. Color Matrix (Macro-Blocks & SKUs)',
+    slug: 'matrice-colore',
+  },
+  depth: {
+    it: 'D. Profondita vs. Ampiezza & Broken Sizes',
+    en: 'D. Depth vs. Width & Broken Sizes',
+    slug: 'profondita-ampiezza',
+  },
+  audit: {
+    it: 'E. Audit Ordine vs. Storico (1/12)',
+    en: 'E. Order Audit vs. Historical (1/12)',
+    slug: 'audit-storico',
+  },
+};
 
 export type PmActiveTabId = 'sizes' | 'topBottom' | 'colors' | 'depth' | 'audit';
 
@@ -2566,6 +2223,781 @@ async function renderTopBottomGarderobeBlocks(opts: {
   return y;
 }
 
+async function renderPmActiveTopBottom(opts: {
+  doc: jsPDF;
+  y: number;
+  sectionHeading: string;
+  marketLabel: string;
+  pdfLang: 'it' | 'en';
+  topBottomAnalysis: TopBottomRatioAnalysis;
+  filteredTopBottomSkus?: TopBottomSkuItem[];
+  tbMacroFilter?: string;
+  tbSkuSearch?: string;
+}): Promise<number> {
+  const {
+    doc,
+    sectionHeading,
+    marketLabel,
+    pdfLang,
+    topBottomAnalysis,
+    filteredTopBottomSkus,
+    tbMacroFilter = 'all',
+    tbSkuSearch = '',
+  } = opts;
+  let y = opts.y;
+
+  const calc = topBottomAnalysis.rebalanceCalc;
+  const ratioStr =
+    topBottomAnalysis.orderTopBottomSkuRatio !== null
+      ? topBottomAnalysis.orderTopBottomSkuRatio.toFixed(2)
+      : 'N/A';
+
+  // 1. Diagnosis Banner (with exact additive formula when off-target)
+  const boxLinesTitle = doc.splitTextToSize(
+    pdfSafe(topBottomAnalysis.diagnosisTitle),
+    132,
+  ) as string[];
+  const boxLinesDetail = doc.splitTextToSize(
+    pdfSafe(topBottomAnalysis.diagnosisDetail),
+    132,
+  ) as string[];
+
+  const sideLabel = calc.addTarget === 'BOTTOM' ? 'BOTTOM' : 'TOP';
+  const formulaText =
+    calc.addTarget === 'BOTTOM'
+      ? `Formula: ceil((${topBottomAnalysis.orderTopSkus} / 1.57) - ${topBottomAnalysis.orderBottomSkus}) = ${calc.exactTargetCount.toFixed(2)} - ${topBottomAnalysis.orderBottomSkus} = ${calc.xExact.toFixed(2)} ${sideLabel}`
+      : calc.addTarget === 'TOP'
+        ? `Formula: ceil((${topBottomAnalysis.orderBottomSkus} x 1.57) - ${topBottomAnalysis.orderTopSkus}) = ${calc.exactTargetCount.toFixed(2)} - ${topBottomAnalysis.orderTopSkus} = ${calc.xExact.toFixed(2)} ${sideLabel}`
+        : '';
+  const ceilDeltaStr =
+    calc.ceilDeltaFromTarget !== null
+      ? `${calc.ceilDeltaFromTarget >= 0 ? '+' : ''}${calc.ceilDeltaFromTarget.toFixed(2)}`
+      : '0.00';
+  const roundDeltaStr =
+    calc.roundDeltaFromTarget !== null
+      ? `${calc.roundDeltaFromTarget >= 0 ? '+' : ''}${calc.roundDeltaFromTarget.toFixed(2)}`
+      : '0.00';
+  const showRoundAlt =
+    calc.roundAdd > 0 &&
+    calc.roundAdd !== calc.ceilAdd &&
+    calc.roundNewRatio !== null;
+
+  const ceilOptionLine =
+    calc.addTarget !== 'NONE'
+      ? pdfLang === 'en'
+        ? `Recommended Ceiling: +${calc.ceilAdd} ${sideLabel} SKUs  |  New total ${sideLabel}: ${calc.ceilNewTotal}  |  New Ratio: ${calc.ceilNewRatio?.toFixed(2) ?? 'N/A'} (${ceilDeltaStr})`
+        : `Consigliata (per eccesso): +${calc.ceilAdd} ${sideLabel} SKU  |  Nuove ${sideLabel} totali: ${calc.ceilNewTotal}  |  Nuovo Ratio: ${calc.ceilNewRatio?.toFixed(2) ?? 'N/A'} (${ceilDeltaStr})`
+      : '';
+  const roundOptionLine = showRoundAlt
+    ? pdfLang === 'en'
+      ? `Standard Rounding: +${calc.roundAdd} ${sideLabel} SKUs  |  New total ${sideLabel}: ${calc.roundNewTotal}  |  New Ratio: ${calc.roundNewRatio?.toFixed(2) ?? 'N/A'} (${roundDeltaStr})`
+      : `Arrotondamento standard: +${calc.roundAdd} ${sideLabel} SKU  |  Nuove ${sideLabel} totali: ${calc.roundNewTotal}  |  Nuovo Ratio: ${calc.roundNewRatio?.toFixed(2) ?? 'N/A'} (${roundDeltaStr})`
+    : '';
+
+  const calcHeight =
+    calc.addTarget !== 'NONE' ? 14 + (showRoundAlt ? 5.5 : 0) : 0;
+  const bannerH =
+    Math.max(24, 11 + boxLinesTitle.length * 4.2 + boxLinesDetail.length * 3.8) +
+    calcHeight +
+    4;
+
+  const bannerBg: [number, number, number] =
+    topBottomAnalysis.status === 'optimal'
+      ? [239, 249, 243]
+      : topBottomAnalysis.status === 'missing'
+        ? [254, 242, 242]
+        : [255, 249, 237];
+  const bannerBorder: [number, number, number] =
+    topBottomAnalysis.status === 'optimal'
+      ? [134, 239, 172]
+      : topBottomAnalysis.status === 'missing'
+        ? [252, 165, 165]
+        : [252, 211, 77];
+  const accentRgb: [number, number, number] =
+    topBottomAnalysis.status === 'optimal'
+      ? [21, 128, 61]
+      : topBottomAnalysis.status === 'missing'
+        ? [185, 28, 28]
+        : [180, 83, 9];
+
+  doc.setFillColor(...bannerBg);
+  doc.setDrawColor(...bannerBorder);
+  doc.setLineWidth(0.35);
+  doc.rect(14, y, 182, bannerH, 'FD');
+  doc.setFillColor(...accentRgb);
+  doc.rect(14, y, 2.2, bannerH, 'F');
+
+  let by = y + 6;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(...accentRgb);
+  doc.text(pdfSafe(topBottomAnalysis.statusBadge), 19, by);
+
+  // Right side Ratio vs Target summary
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  doc.setTextColor(...MUTED_RGB);
+  doc.text('ORDER RATIO  |  TARGET', 192, by - 0.5, {align: 'right'});
+  doc.setFont('times', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(...accentRgb);
+  doc.text(`${ratioStr}`, 175, by + 5.5, {align: 'right'});
+  doc.setTextColor(...NAVY_RGB);
+  doc.text(` / ${topBottomAnalysis.targetRatioDisplay.toFixed(2)}`, 192, by + 5.5, {
+    align: 'right',
+  });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(...MUTED_RGB);
+  doc.text(
+    `${topBottomAnalysis.orderTopSkus} TOP / ${topBottomAnalysis.orderBottomSkus} BOTTOM SKU`,
+    192,
+    by + 10,
+    {align: 'right'},
+  );
+
+  by += 5;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(...ESPRESSO_RGB);
+  doc.text(boxLinesTitle, 19, by);
+  by += boxLinesTitle.length * 4.2;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  doc.setTextColor(...MUTED_RGB);
+  doc.text(boxLinesDetail, 19, by);
+  by += boxLinesDetail.length * 3.8 + 2.5;
+
+  if (calc.addTarget !== 'NONE') {
+    doc.setDrawColor(...CAMEL_RGB);
+    doc.setFillColor(253, 252, 249);
+    doc.rect(19, by - 1, 173, calcHeight, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(pdfSafe(formulaText), 21.5, by + 3.2);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    doc.setTextColor(...GOLD_RGB);
+    doc.text(pdfSafe(ceilOptionLine), 21.5, by + 8.2);
+    if (showRoundAlt) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.3);
+      doc.setTextColor(...ESPRESSO_RGB);
+      doc.text(pdfSafe(roundOptionLine), 21.5, by + 13.0);
+    }
+  }
+
+  y += bannerH + 5;
+
+  // 2. 4-Card KPI Strip
+  const topCov =
+    topBottomAnalysis.catalogTopSkus > 0
+      ? ((topBottomAnalysis.orderTopSkus / topBottomAnalysis.catalogTopSkus) * 100).toFixed(1)
+      : '0.0';
+  const bottomCov =
+    topBottomAnalysis.catalogBottomSkus > 0
+      ? ((topBottomAnalysis.orderBottomSkus / topBottomAnalysis.catalogBottomSkus) * 100).toFixed(1)
+      : '0.0';
+  const deltaStr =
+    topBottomAnalysis.deltaRatio !== null
+      ? `${topBottomAnalysis.deltaRatio >= 0 ? '+' : ''}${topBottomAnalysis.deltaRatio.toFixed(2)}`
+      : 'N/A';
+  const rebalanceCardVal =
+    topBottomAnalysis.status === 'optimal'
+      ? 'OK · 1.57'
+      : calc.addTarget === 'BOTTOM'
+        ? `+${calc.ceilAdd} BOTTOM`
+        : calc.addTarget === 'TOP'
+          ? `+${calc.ceilAdd} TOP`
+          : 'N/A';
+
+  const cards = [
+    {
+      title: pdfLang === 'en' ? 'TOP / BOTTOM RATIO' : 'RAPPORTO TOP / BOTTOM',
+      val: `${ratioStr} vs ${topBottomAnalysis.targetRatioDisplay.toFixed(2)}`,
+      sub: pdfLang === 'en' ? `Variance ${deltaStr}` : `Scostamento ${deltaStr}`,
+      color: NAVY_RGB,
+    },
+    {
+      title: pdfLang === 'en' ? 'ORDERED TOP SKUs' : 'TOP SKU ORDINATI',
+      val: `${topBottomAnalysis.orderTopSkus} SKU`,
+      sub:
+        pdfLang === 'en'
+          ? `Cat: ${topBottomAnalysis.catalogTopSkus} (${topCov}%) · ${topBottomAnalysis.topStylesCount} styles`
+          : `Coll: ${topBottomAnalysis.catalogTopSkus} (${topCov}%) · ${topBottomAnalysis.topStylesCount} mod.`,
+      color: NAVY_RGB,
+    },
+    {
+      title: pdfLang === 'en' ? 'ORDERED BOTTOM SKUs' : 'BOTTOM SKU ORDINATI',
+      val: `${topBottomAnalysis.orderBottomSkus} SKU`,
+      sub:
+        pdfLang === 'en'
+          ? `Cat: ${topBottomAnalysis.catalogBottomSkus} (${bottomCov}%) · ${topBottomAnalysis.bottomStylesCount} styles`
+          : `Coll: ${topBottomAnalysis.catalogBottomSkus} (${bottomCov}%) · ${topBottomAnalysis.bottomStylesCount} mod.`,
+      color: GOLD_RGB,
+    },
+    {
+      title: pdfLang === 'en' ? 'RECOMMENDED REBALANCE' : 'BILANCIAMENTO',
+      val: rebalanceCardVal,
+      sub: `${pdfLang === 'en' ? 'Units' : 'Pezzi'}: ${topBottomAnalysis.unitsRatio?.toFixed(2) ?? 'N/A'} | ${pdfLang === 'en' ? 'Val' : 'Val'}: ${topBottomAnalysis.valueRatio?.toFixed(2) ?? 'N/A'}`,
+      color: accentRgb,
+    },
+  ];
+  const cardW = 43.5;
+  const cardGap = 2.66;
+  cards.forEach((c, idx) => {
+    const cx = 14 + idx * (cardW + cardGap);
+    doc.setFillColor(...CARD_BG_RGB);
+    doc.setDrawColor(...SOFT_BORDER_RGB);
+    doc.rect(cx, y, cardW, 20, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(...MUTED_RGB);
+    doc.text(pdfSafe(c.title), cx + 2.5, y + 4.8);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(...c.color);
+    doc.text(pdfSafe(c.val), cx + 2.5, y + 11.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.2);
+    doc.setTextColor(...MUTED_RGB);
+    doc.text(pdfSafe(c.sub).slice(0, 32), cx + 2.5, y + 16.8);
+  });
+  y += 26;
+
+  // 3. Visual Bar Chart (Order % SKU vs Collection Catalog % SKU)
+  y = ensurePmActiveSpace(doc, y, 56, sectionHeading, marketLabel, pdfLang);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(...NAVY_RGB);
+  doc.text(
+    pdfLang === 'en'
+      ? 'Collection vs. Order Mix by Macro Analisi (% SKUs)'
+      : 'Mix Collezione vs. Ordine per Macro Analisi (% SKU)',
+    14,
+    y,
+  );
+  // Legend right aligned
+  doc.setFillColor(...NAVY_RGB);
+  doc.rect(122, y - 3.2, 3.2, 3.2, 'F');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...ESPRESSO_RGB);
+  doc.text(pdfLang === 'en' ? 'Active Order (%)' : 'Ordine Attivo (%)', 126.5, y - 0.6);
+  doc.setFillColor(...CAMEL_RGB);
+  doc.rect(158, y - 3.2, 3.2, 3.2, 'F');
+  doc.text(pdfLang === 'en' ? 'Collection (%)' : 'Catalogo (%)', 162.5, y - 0.6);
+
+  doc.setDrawColor(...CAMEL_RGB);
+  doc.line(14, y + 1.8, 196, y + 1.8);
+  y += 6.5;
+
+  const maxPct = Math.max(
+    10,
+    ...topBottomAnalysis.macroBreakdown.map((m) =>
+      Math.max(m.orderSkuPct, m.catalogSharePct),
+    ),
+  );
+  const barMaxW = 105;
+  for (const m of topBottomAnalysis.macroBreakdown) {
+    if (m.orderSkus === 0 && m.catalogSkus === 0) continue;
+    y = ensurePmActiveSpace(doc, y, 9.5, sectionHeading, marketLabel, pdfLang);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.3);
+    doc.setTextColor(...ESPRESSO_RGB);
+    doc.text(pdfSafe(m.label).slice(0, 22), 14, y + 3.2);
+
+    // Order bar
+    const ordW = (m.orderSkuPct / maxPct) * barMaxW;
+    doc.setFillColor(...NAVY_RGB);
+    if (ordW > 0.3) doc.rect(54, y, ordW, 2.7, 'F');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.6);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(`${m.orderSkuPct.toFixed(1)}% (${m.orderSkus})`, 55.5 + ordW, y + 2.3);
+
+    // Catalog bar
+    const catW = (m.catalogSharePct / maxPct) * barMaxW;
+    doc.setFillColor(...CAMEL_RGB);
+    if (catW > 0.3) doc.rect(54, y + 3.2, catW, 2.7, 'F');
+    doc.setTextColor(...GOLD_RGB);
+    doc.text(`${m.catalogSharePct.toFixed(1)}% (${m.catalogSkus})`, 55.5 + catW, y + 5.5);
+
+    y += 8.2;
+  }
+
+  y += 3;
+
+  // 4. Full Macro Analisi Breakdown Table
+  y = ensurePmActiveSpace(doc, y, 32, sectionHeading, marketLabel, pdfLang);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(...NAVY_RGB);
+  doc.text(
+    pdfLang === 'en'
+      ? 'Full Breakdown by Macro Analisi'
+      : 'Ripartizione Completa per Macro Analisi',
+    14,
+    y,
+  );
+  doc.setDrawColor(...CAMEL_RGB);
+  doc.line(14, y + 1.5, 196, y + 1.5);
+  y += 6;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...CAMEL_RGB);
+  doc.text('MACRO ANALISI', 14, y);
+  doc.text('SKU ORD.', 56, y, {align: 'right'});
+  doc.text('% ORD.', 74, y, {align: 'right'});
+  doc.text('SKU COLL.', 94, y, {align: 'right'});
+  doc.text('% COLL.', 112, y, {align: 'right'});
+  doc.text('COPERT.', 130, y, {align: 'right'});
+  doc.text('MOD.', 144, y, {align: 'right'});
+  doc.text('PEZZI', 160, y, {align: 'right'});
+  doc.text('PZ/SKU', 175, y, {align: 'right'});
+  doc.text('BUDGET EUR', 196, y, {align: 'right'});
+  y += 4.5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  for (const m of topBottomAnalysis.macroBreakdown) {
+    if (m.orderSkus === 0 && m.catalogSkus === 0) continue;
+    y = ensurePmActiveSpace(doc, y, 5.2, sectionHeading, marketLabel, pdfLang);
+    if (m.macro === 'TOP' || m.macro === 'BOTTOM') {
+      doc.setFillColor(250, 245, 235);
+      doc.rect(14, y - 3.3, 182, 4.6, 'F');
+      doc.setFont('helvetica', 'bold');
+    } else {
+      doc.setFont('helvetica', 'normal');
+    }
+    doc.setTextColor(...ESPRESSO_RGB);
+    doc.text(pdfSafe(m.label), 14, y);
+    doc.text(String(m.orderSkus), 56, y, {align: 'right'});
+    doc.text(`${m.orderSkuPct.toFixed(1)}%`, 74, y, {align: 'right'});
+    doc.text(String(m.catalogSkus), 94, y, {align: 'right'});
+    doc.text(`${m.catalogSharePct.toFixed(1)}%`, 112, y, {align: 'right'});
+    doc.text(`${m.assortmentCoveragePct.toFixed(1)}%`, 130, y, {align: 'right'});
+    doc.text(String(m.orderStyles), 144, y, {align: 'right'});
+    doc.text(m.orderUnits.toLocaleString('it-IT'), 160, y, {align: 'right'});
+    doc.text(m.avgUnitsPerSku.toFixed(1), 175, y, {align: 'right'});
+    doc.text(Math.round(m.orderValue).toLocaleString('it-IT'), 196, y, {align: 'right'});
+    y += 4.8;
+  }
+
+  y += 3;
+
+  // 5. TOP vs BOTTOM Subgroups Breakdown
+  y = ensurePmActiveSpace(doc, y, 28, sectionHeading, marketLabel, pdfLang);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(...NAVY_RGB);
+  doc.text(
+    pdfLang === 'en'
+      ? 'TOP vs. BOTTOM Subgroups Breakdown'
+      : 'Dettaglio Sottogruppi TOP vs. BOTTOM',
+    14,
+    y,
+  );
+  doc.setDrawColor(...CAMEL_RGB);
+  doc.line(14, y + 1.5, 196, y + 1.5);
+  y += 6;
+
+  const sgSections = [
+    {
+      title: pdfLang === 'en' ? 'TOP Families' : 'Famiglie TOP',
+      items: topBottomAnalysis.topSubgroups,
+    },
+    {
+      title: pdfLang === 'en' ? 'BOTTOM Families' : 'Famiglie BOTTOM',
+      items: topBottomAnalysis.bottomSubgroups,
+    },
+  ];
+  for (const sec of sgSections) {
+    y = ensurePmActiveSpace(doc, y, 12, sectionHeading, marketLabel, pdfLang);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(...CAMEL_RGB);
+    doc.text(sec.title.toUpperCase(), 14, y);
+    doc.text('ORD. / COLL. SKU', 120, y, {align: 'right'});
+    doc.text(pdfLang === 'en' ? 'UNITS' : 'PEZZI', 155, y, {align: 'right'});
+    doc.text(pdfLang === 'en' ? '% GROUP' : '% GRUPPO', 196, y, {align: 'right'});
+    y += 4.3;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.6);
+    doc.setTextColor(...ESPRESSO_RGB);
+    for (const sg of sec.items) {
+      y = ensurePmActiveSpace(doc, y, 4.8, sectionHeading, marketLabel, pdfLang);
+      doc.text(pdfSafe(sg.sottogruppo), 14, y);
+      doc.text(`${sg.orderSkus} / ${sg.catalogSkus}`, 120, y, {align: 'right'});
+      doc.text(sg.orderUnits.toLocaleString('it-IT'), 155, y, {align: 'right'});
+      doc.text(`${sg.shareInsideMacroPct.toFixed(1)}%`, 196, y, {align: 'right'});
+      y += 4.3;
+    }
+    y += 2;
+  }
+
+  // 6. Ordered SKUs Inventory (respecting active filter/search)
+  const skuRowsToPrint = filteredTopBottomSkus ?? topBottomAnalysis.orderedSkus;
+  y = ensurePmActiveSpace(doc, y, 24, sectionHeading, marketLabel, pdfLang);
+  y += 2;
+  doc.setFont('times', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(...NAVY_RGB);
+  const filterNote =
+    tbMacroFilter !== 'all' || tbSkuSearch.trim()
+      ? ` [${tbMacroFilter !== 'all' ? tbMacroFilter : 'ALL'}${tbSkuSearch.trim() ? ` · "${tbSkuSearch.trim()}"` : ''}]`
+      : '';
+  doc.text(
+    pdfSafe(
+      pdfLang === 'en'
+        ? `Ordered SKU Inventory (${skuRowsToPrint.length})${filterNote}`
+        : `Inventario SKU per Macro Analisi (${skuRowsToPrint.length})${filterNote}`,
+    ),
+    14,
+    y,
+  );
+  doc.setDrawColor(...CAMEL_RGB);
+  doc.line(14, y + 1.5, 196, y + 1.5);
+  y += 5.8;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  doc.setTextColor(...CAMEL_RGB);
+  doc.text(pdfLang === 'en' ? 'STYLE / CODE' : 'MODELLO / CODICE', 14, y);
+  doc.text(pdfLang === 'en' ? 'COLOR' : 'COLORE', 72, y);
+  doc.text('MACRO', 112, y);
+  doc.text(pdfLang === 'en' ? 'SUBGROUP' : 'SOTTOGRUPPO', 135, y);
+  doc.text(pdfLang === 'en' ? 'PCS' : 'PZ', 173, y, {align: 'right'});
+  doc.text('BUDGET EUR', 196, y, {align: 'right'});
+  y += 4.3;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...ESPRESSO_RGB);
+  for (const item of skuRowsToPrint) {
+    y = ensurePmActiveSpace(doc, y, 4.8, sectionHeading, marketLabel, pdfLang);
+    doc.text(pdfSafe(`${item.styleName} (#${item.styleNumber})`).slice(0, 34), 14, y);
+    doc.text(pdfSafe(item.colorName).slice(0, 22), 72, y);
+    doc.text(pdfSafe(item.macroAnalisi), 112, y);
+    doc.text(pdfSafe(item.sottogruppo).slice(0, 20), 135, y);
+    doc.text(String(item.units), 173, y, {align: 'right'});
+    doc.text(Math.round(item.value).toLocaleString('it-IT'), 196, y, {align: 'right'});
+    y += 4.2;
+  }
+
+  // 7. Ordered Look Figurini & Integration Proposals Detached by Garderobe
+  if (topBottomAnalysis.orderedGarderobeBlocks.length > 0) {
+    y += 2;
+    y = await renderTopBottomGarderobeBlocks({
+      doc,
+      y,
+      blocks: topBottomAnalysis.orderedGarderobeBlocks,
+      priorityMacro: topBottomAnalysis.recommendedPriorityMacro,
+      pdfLang,
+      checkSpace: (currY, needed) =>
+        ensurePmActiveSpace(doc, currY, needed, sectionHeading, marketLabel, pdfLang),
+    });
+  }
+
+  return y;
+}
+
+function renderPmActiveSizes(opts: {
+  doc: jsPDF;
+  y: number;
+  sectionHeading: string;
+  marketLabel: string;
+  pdfLang: 'it' | 'en';
+  sizeAnalysis: SizeCurveAnalysis;
+  selectedSpecLabel?: string;
+}): number {
+  const {
+    doc,
+    sectionHeading,
+    marketLabel,
+    pdfLang,
+    sizeAnalysis,
+    selectedSpecLabel,
+  } = opts;
+  let y = opts.y;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...ESPRESSO_RGB);
+  doc.text(
+    pdfSafe(
+      `${pdfLang === 'en' ? 'Specification' : 'Specifica'}: ${selectedSpecLabel ?? 'All'}  |  ${pdfLang === 'en' ? 'Core 46 (M)' : 'Taglia 46 (M)'}: ${sizeAnalysis.coreSizeActualPct.toFixed(1)}% vs ${sizeAnalysis.coreSizeBenchmarkPct.toFixed(1)}%  |  ${pdfLang === 'en' ? 'Band 44-48' : 'Fascia 44-48'}: ${sizeAnalysis.centralBandActualPct.toFixed(1)}%`,
+    ),
+    14,
+    y,
+  );
+  y += 7;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(...CAMEL_RGB);
+  const sCols = [14, 38, 66, 98, 132, 168];
+  doc.text(pdfLang === 'en' ? 'SIZE' : 'TAGLIA', sCols[0], y);
+  doc.text(pdfLang === 'en' ? 'UNITS' : 'PEZZI', sCols[1], y);
+  doc.text(pdfLang === 'en' ? 'ORDER %' : 'ORDINE %', sCols[2], y);
+  doc.text(pdfLang === 'en' ? 'IDEAL %' : 'IDEALE %', sCols[3], y);
+  doc.text(sizeAnalysis.hasSellOutBenchmark ? 'SELL-OUT %' : 'BENCHMARK %', sCols[4], y);
+  doc.text('DELTA (pp)', sCols[5], y);
+  y += 5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(...ESPRESSO_RGB);
+  for (const pt of sizeAnalysis.points) {
+    y = ensurePmActiveSpace(doc, y, 5.2, sectionHeading, marketLabel, pdfLang);
+    doc.text(pdfSafe(pt.sizeLabel), sCols[0], y);
+    doc.text(pt.actualUnits.toLocaleString('it-IT'), sCols[1], y);
+    doc.text(`${pt.actualPct.toFixed(1)}%`, sCols[2], y);
+    doc.text(`${pt.idealPct.toFixed(1)}%`, sCols[3], y);
+    doc.text(
+      pt.sellOutPct !== null
+        ? `${pt.sellOutPct.toFixed(1)}%`
+        : `${pt.activeBenchmarkPct.toFixed(1)}%`,
+      sCols[4],
+      y,
+    );
+    doc.text(`${pt.deltaPct > 0 ? '+' : ''}${pt.deltaPct.toFixed(1)}`, sCols[5], y);
+    y += 4.8;
+  }
+
+  y += 4;
+  for (const alert of sizeAnalysis.alerts) {
+    y = ensurePmActiveSpace(doc, y, 12, sectionHeading, marketLabel, pdfLang);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(pdfSafe(alert.title), 14, y);
+    y += 4.2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(...MUTED_RGB);
+    const wrapped = doc.splitTextToSize(pdfSafe(alert.detail), 182) as string[];
+    doc.text(wrapped, 14, y);
+    y += wrapped.length * 4 + 2;
+  }
+
+  return y;
+}
+
+function renderPmActiveColors(opts: {
+  doc: jsPDF;
+  y: number;
+  sectionHeading: string;
+  marketLabel: string;
+  pdfLang: 'it' | 'en';
+  colorAnalysis: ColorMatrixAnalysis;
+  colorViewMode?: 'blocks' | 'codes';
+  colorClassFilter?: string;
+  colorSearch?: string;
+}): number {
+  const {
+    doc,
+    sectionHeading,
+    marketLabel,
+    pdfLang,
+    colorAnalysis,
+    colorViewMode = 'blocks',
+    colorClassFilter = 'all',
+    colorSearch = '',
+  } = opts;
+  let y = opts.y;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...NAVY_RGB);
+  doc.text(
+    pdfSafe(
+      `Standard ${colorAnalysis.carryOverPct.toFixed(1)}% / Fashion ${colorAnalysis.fashionPct.toFixed(1)}%  -  ${colorAnalysis.trafficLight.label}`,
+    ),
+    14,
+    y,
+  );
+  y += 5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(...MUTED_RGB);
+  const tlLines = doc.splitTextToSize(pdfSafe(colorAnalysis.trafficLight.summary), 182) as string[];
+  doc.text(tlLines, 14, y);
+  y += tlLines.length * 4 + 3;
+
+  if (colorViewMode === 'codes') {
+    const q = colorSearch.trim().toLowerCase();
+    const filteredCodes = colorAnalysis.entries.filter((c) => {
+      if (colorClassFilter !== 'all' && c.classification !== colorClassFilter) return false;
+      if (!q) return true;
+      return (
+        c.colorName.toLowerCase().includes(q) ||
+        c.colorCode.toLowerCase().includes(q) ||
+        c.macroBlockTitle.toLowerCase().includes(q)
+      );
+    });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.4);
+    doc.setTextColor(...CAMEL_RGB);
+    doc.text('COLOR CODE (JOOR)', 14, y);
+    doc.text('MACRO-BLOCK', 82, y);
+    doc.text('CLASS', 132, y);
+    doc.text('UNITS', 162, y, {align: 'right'});
+    doc.text('BUDGET EUR', 196, y, {align: 'right'});
+    y += 4.8;
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...ESPRESSO_RGB);
+    for (const c of filteredCodes) {
+      y = ensurePmActiveSpace(doc, y, 4.8, sectionHeading, marketLabel, pdfLang);
+      doc.text(pdfSafe(c.colorName).slice(0, 34), 14, y);
+      doc.text(pdfSafe(c.macroBlockTitle).slice(0, 24), 82, y);
+      doc.text(pdfSafe(c.classification.toUpperCase()), 132, y);
+      doc.text(String(c.units), 162, y, {align: 'right'});
+      doc.text(Math.round(c.value).toLocaleString('it-IT'), 196, y, {align: 'right'});
+      y += 4.4;
+    }
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...CAMEL_RGB);
+    doc.text('MACRO-BLOCK', 14, y);
+    doc.text('CLASS', 92, y);
+    doc.text('VAR.', 122, y, {align: 'right'});
+    doc.text('UNITS', 142, y, {align: 'right'});
+    doc.text('BUDGET EUR', 170, y, {align: 'right'});
+    doc.text('% TEXTILE', 196, y, {align: 'right'});
+    y += 4.8;
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...ESPRESSO_RGB);
+    for (const b of colorAnalysis.macroBlocks) {
+      if (b.units === 0 && b.value === 0) continue;
+      y = ensurePmActiveSpace(doc, y, 5, sectionHeading, marketLabel, pdfLang);
+      doc.text(pdfSafe(b.title).slice(0, 38), 14, y);
+      doc.text(pdfSafe(b.classificationState.toUpperCase()), 92, y);
+      doc.text(String(b.colorCount), 122, y, {align: 'right'});
+      doc.text(String(b.units), 142, y, {align: 'right'});
+      doc.text(Math.round(b.value).toLocaleString('it-IT'), 170, y, {align: 'right'});
+      doc.text(b.isMetalBlock ? 'Excl.' : `${b.budgetSharePct.toFixed(1)}%`, 196, y, {
+        align: 'right',
+      });
+      y += 4.6;
+    }
+  }
+
+  return y;
+}
+
+export async function exportProductManagerPdf(params: {
+  marketLabel: string;
+  sizeAnalysis: SizeCurveAnalysis;
+  topBottomAnalysis?: TopBottomRatioAnalysis;
+  colorAnalysis: ColorMatrixAnalysis;
+  depthAnalysis?: DepthAssortmentAnalysis;
+  whatIf?: WhatIfSimulationResult;
+  sellOutFileName?: string | null;
+  lang?: PmLang;
+  selectedSpecLabel?: string;
+  filteredTopBottomSkus?: TopBottomSkuItem[];
+  tbMacroFilter?: string;
+  tbSkuSearch?: string;
+  colorViewMode?: 'blocks' | 'codes';
+  colorClassFilter?: string;
+  colorSearch?: string;
+}) {
+  const {
+    marketLabel,
+    sizeAnalysis,
+    topBottomAnalysis,
+    colorAnalysis,
+    sellOutFileName,
+    lang = 'it',
+    selectedSpecLabel,
+    filteredTopBottomSkus,
+    tbMacroFilter = 'all',
+    tbSkuSearch = '',
+    colorViewMode = 'blocks',
+    colorClassFilter = 'all',
+    colorSearch = '',
+  } = params;
+  // jsPDF built-in Helvetica/Times fonts only encode Latin WinAnsi; use English for Russian mode
+  const pdfLang: 'it' | 'en' = lang === 'en' || lang === 'ru' ? 'en' : 'it';
+
+  const doc = new jsPDF({unit: 'mm', format: 'a4', compress: true});
+  let hasStartedPage = false;
+  let lastSectionHeading = PM_TAB_TITLES.colors[pdfLang];
+  let y = 37;
+
+  // 1. B. Rapporto Top / Bottom (SKU)
+  if (topBottomAnalysis) {
+    const headingB = PM_TAB_TITLES.topBottom[pdfLang];
+    drawPmActiveTabHeader(doc, headingB, marketLabel, pdfLang);
+    hasStartedPage = true;
+    lastSectionHeading = headingB;
+    y = await renderPmActiveTopBottom({
+      doc,
+      y: 37,
+      sectionHeading: headingB,
+      marketLabel,
+      pdfLang,
+      topBottomAnalysis,
+      filteredTopBottomSkus,
+      tbMacroFilter,
+      tbSkuSearch,
+    });
+  }
+
+  // 2. A. Curva Taglie
+  const headingA = PM_TAB_TITLES.sizes[pdfLang];
+  if (hasStartedPage) {
+    doc.addPage();
+  }
+  drawPmActiveTabHeader(doc, headingA, marketLabel, pdfLang);
+  hasStartedPage = true;
+  lastSectionHeading = headingA;
+  y = renderPmActiveSizes({
+    doc,
+    y: 37,
+    sectionHeading: headingA,
+    marketLabel,
+    pdfLang,
+    sizeAnalysis,
+    selectedSpecLabel,
+  });
+
+  // 3. C. Matrice Colore
+  const headingC = PM_TAB_TITLES.colors[pdfLang];
+  doc.addPage();
+  drawPmActiveTabHeader(doc, headingC, marketLabel, pdfLang);
+  lastSectionHeading = headingC;
+  y = renderPmActiveColors({
+    doc,
+    y: 37,
+    sectionHeading: headingC,
+    marketLabel,
+    pdfLang,
+    colorAnalysis,
+    colorViewMode,
+    colorClassFilter,
+    colorSearch,
+  });
+
+  if (sellOutFileName) {
+    y = ensurePmActiveSpace(doc, y, 10, lastSectionHeading, marketLabel, pdfLang);
+    y += 3;
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.2);
+    doc.setTextColor(...MUTED_RGB);
+    doc.text(pdfSafe(`Sell-Out Benchmark: ${sellOutFileName}`), 14, y);
+  }
+
+  forceDownloadPdf(
+    doc,
+    `garderobe-product-manager-${sanitizeFilenameSlug(marketLabel)}.pdf`,
+  );
+}
+
 export async function exportProductManagerActiveTabPdf(
   params: ExportPmActiveTabParams,
 ) {
@@ -2599,632 +3031,44 @@ export async function exportProductManagerActiveTabPdf(
   const pdfLang: 'it' | 'en' = lang === 'en' || lang === 'ru' ? 'en' : 'it';
   const doc = new jsPDF({unit: 'mm', format: 'a4', compress: true});
 
-  const tabTitles: Record<PmActiveTabId, {it: string; en: string; slug: string}> = {
-    sizes: {
-      it: 'A. Curva Taglie — Stampa Vista Attiva',
-      en: 'A. Size Curve — Active View Printout',
-      slug: 'curva-taglie',
-    },
-    topBottom: {
-      it: 'B. Rapporto Top / Bottom (SKU) — Stampa Analisi',
-      en: 'B. Top / Bottom Ratio (SKU) — Analysis Printout',
-      slug: 'rapporto-top-bottom',
-    },
-    colors: {
-      it: 'C. Matrice Colore (Macro-Blocchi & SKU)',
-      en: 'C. Color Matrix (Macro-Blocks & SKUs)',
-      slug: 'matrice-colore',
-    },
-    depth: {
-      it: 'D. Profondita vs. Ampiezza & Broken Sizes',
-      en: 'D. Depth vs. Width & Broken Sizes',
-      slug: 'profondita-ampiezza',
-    },
-    audit: {
-      it: 'E. Audit Ordine vs. Storico (1/12)',
-      en: 'E. Order Audit vs. Historical (1/12)',
-      slug: 'audit-storico',
-    },
-  };
-
-  const sectionHeading = tabTitles[activeTab][pdfLang];
+  const sectionHeading = PM_TAB_TITLES[activeTab][pdfLang];
   drawPmActiveTabHeader(doc, sectionHeading, marketLabel, pdfLang);
   let y = 37;
 
   if (activeTab === 'topBottom') {
-    const calc = topBottomAnalysis.rebalanceCalc;
-    const ratioStr =
-      topBottomAnalysis.orderTopBottomSkuRatio !== null
-        ? topBottomAnalysis.orderTopBottomSkuRatio.toFixed(2)
-        : 'N/A';
-
-    // 1. Diagnosis Banner (with exact additive formula when off-target)
-    const boxLinesTitle = doc.splitTextToSize(
-      pdfSafe(topBottomAnalysis.diagnosisTitle),
-      132,
-    ) as string[];
-    const boxLinesDetail = doc.splitTextToSize(
-      pdfSafe(topBottomAnalysis.diagnosisDetail),
-      132,
-    ) as string[];
-
-    const sideLabel = calc.addTarget === 'BOTTOM' ? 'BOTTOM' : 'TOP';
-    const formulaText =
-      calc.addTarget === 'BOTTOM'
-        ? `Formula: ceil((${topBottomAnalysis.orderTopSkus} / 1.57) - ${topBottomAnalysis.orderBottomSkus}) = ${calc.exactTargetCount.toFixed(2)} - ${topBottomAnalysis.orderBottomSkus} = ${calc.xExact.toFixed(2)} ${sideLabel}`
-        : calc.addTarget === 'TOP'
-          ? `Formula: ceil((${topBottomAnalysis.orderBottomSkus} x 1.57) - ${topBottomAnalysis.orderTopSkus}) = ${calc.exactTargetCount.toFixed(2)} - ${topBottomAnalysis.orderTopSkus} = ${calc.xExact.toFixed(2)} ${sideLabel}`
-          : '';
-    const ceilDeltaStr =
-      calc.ceilDeltaFromTarget !== null
-        ? `${calc.ceilDeltaFromTarget >= 0 ? '+' : ''}${calc.ceilDeltaFromTarget.toFixed(2)}`
-        : '0.00';
-    const roundDeltaStr =
-      calc.roundDeltaFromTarget !== null
-        ? `${calc.roundDeltaFromTarget >= 0 ? '+' : ''}${calc.roundDeltaFromTarget.toFixed(2)}`
-        : '0.00';
-    const showRoundAlt =
-      calc.roundAdd > 0 &&
-      calc.roundAdd !== calc.ceilAdd &&
-      calc.roundNewRatio !== null;
-
-    const ceilOptionLine =
-      calc.addTarget !== 'NONE'
-        ? pdfLang === 'en'
-          ? `Recommended Ceiling: +${calc.ceilAdd} ${sideLabel} SKUs  |  New total ${sideLabel}: ${calc.ceilNewTotal}  |  New Ratio: ${calc.ceilNewRatio?.toFixed(2) ?? 'N/A'} (${ceilDeltaStr})`
-          : `Consigliata (per eccesso): +${calc.ceilAdd} ${sideLabel} SKU  |  Nuove ${sideLabel} totali: ${calc.ceilNewTotal}  |  Nuovo Ratio: ${calc.ceilNewRatio?.toFixed(2) ?? 'N/A'} (${ceilDeltaStr})`
-        : '';
-    const roundOptionLine = showRoundAlt
-      ? pdfLang === 'en'
-        ? `Standard Rounding: +${calc.roundAdd} ${sideLabel} SKUs  |  New total ${sideLabel}: ${calc.roundNewTotal}  |  New Ratio: ${calc.roundNewRatio?.toFixed(2) ?? 'N/A'} (${roundDeltaStr})`
-        : `Arrotondamento standard: +${calc.roundAdd} ${sideLabel} SKU  |  Nuove ${sideLabel} totali: ${calc.roundNewTotal}  |  Nuovo Ratio: ${calc.roundNewRatio?.toFixed(2) ?? 'N/A'} (${roundDeltaStr})`
-      : '';
-
-    const calcHeight =
-      calc.addTarget !== 'NONE'
-        ? 14 + (showRoundAlt ? 5.5 : 0)
-        : 0;
-    const bannerH =
-      Math.max(24, 11 + boxLinesTitle.length * 4.2 + boxLinesDetail.length * 3.8) +
-      calcHeight +
-      4;
-
-    const bannerBg: [number, number, number] =
-      topBottomAnalysis.status === 'optimal'
-        ? [239, 249, 243]
-        : topBottomAnalysis.status === 'missing'
-          ? [254, 242, 242]
-          : [255, 249, 237];
-    const bannerBorder: [number, number, number] =
-      topBottomAnalysis.status === 'optimal'
-        ? [134, 239, 172]
-        : topBottomAnalysis.status === 'missing'
-          ? [252, 165, 165]
-          : [252, 211, 77];
-    const accentRgb: [number, number, number] =
-      topBottomAnalysis.status === 'optimal'
-        ? [21, 128, 61]
-        : topBottomAnalysis.status === 'missing'
-          ? [185, 28, 28]
-          : [180, 83, 9];
-
-    doc.setFillColor(...bannerBg);
-    doc.setDrawColor(...bannerBorder);
-    doc.setLineWidth(0.35);
-    doc.rect(14, y, 182, bannerH, 'FD');
-    doc.setFillColor(...accentRgb);
-    doc.rect(14, y, 2.2, bannerH, 'F');
-
-    let by = y + 6;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.8);
-    doc.setTextColor(...accentRgb);
-    doc.text(pdfSafe(topBottomAnalysis.statusBadge), 19, by);
-
-    // Right side Ratio vs Target summary
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7);
-    doc.setTextColor(...MUTED_RGB);
-    doc.text('ORDER RATIO  |  TARGET', 192, by - 0.5, {align: 'right'});
-    doc.setFont('times', 'bold');
-    doc.setFontSize(14);
-    doc.setTextColor(...accentRgb);
-    doc.text(`${ratioStr}`, 175, by + 5.5, {align: 'right'});
-    doc.setTextColor(...NAVY_RGB);
-    doc.text(` / ${topBottomAnalysis.targetRatioDisplay.toFixed(2)}`, 192, by + 5.5, {
-      align: 'right',
+    y = await renderPmActiveTopBottom({
+      doc,
+      y,
+      sectionHeading,
+      marketLabel,
+      pdfLang,
+      topBottomAnalysis,
+      filteredTopBottomSkus,
+      tbMacroFilter,
+      tbSkuSearch,
     });
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
-    doc.setTextColor(...MUTED_RGB);
-    doc.text(
-      `${topBottomAnalysis.orderTopSkus} TOP / ${topBottomAnalysis.orderBottomSkus} BOTTOM SKU`,
-      192,
-      by + 10,
-      {align: 'right'},
-    );
-
-    by += 5;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.2);
-    doc.setTextColor(...ESPRESSO_RGB);
-    doc.text(boxLinesTitle, 19, by);
-    by += boxLinesTitle.length * 4.2;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.6);
-    doc.setTextColor(...MUTED_RGB);
-    doc.text(boxLinesDetail, 19, by);
-    by += boxLinesDetail.length * 3.8 + 2.5;
-
-    if (calc.addTarget !== 'NONE') {
-      doc.setDrawColor(...CAMEL_RGB);
-      doc.setFillColor(253, 252, 249);
-      doc.rect(19, by - 1, 173, calcHeight, 'FD');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(...NAVY_RGB);
-      doc.text(pdfSafe(formulaText), 21.5, by + 3.2);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.6);
-      doc.setTextColor(...GOLD_RGB);
-      doc.text(pdfSafe(ceilOptionLine), 21.5, by + 8.2);
-      if (showRoundAlt) {
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7.3);
-        doc.setTextColor(...ESPRESSO_RGB);
-        doc.text(pdfSafe(roundOptionLine), 21.5, by + 13.0);
-      }
-    }
-
-    y += bannerH + 5;
-
-    // 2. 4-Card KPI Strip
-    const topCov =
-      topBottomAnalysis.catalogTopSkus > 0
-        ? ((topBottomAnalysis.orderTopSkus / topBottomAnalysis.catalogTopSkus) * 100).toFixed(1)
-        : '0.0';
-    const bottomCov =
-      topBottomAnalysis.catalogBottomSkus > 0
-        ? ((topBottomAnalysis.orderBottomSkus / topBottomAnalysis.catalogBottomSkus) * 100).toFixed(1)
-        : '0.0';
-    const deltaStr =
-      topBottomAnalysis.deltaRatio !== null
-        ? `${topBottomAnalysis.deltaRatio >= 0 ? '+' : ''}${topBottomAnalysis.deltaRatio.toFixed(2)}`
-        : 'N/A';
-    const rebalanceCardVal =
-      topBottomAnalysis.status === 'optimal'
-        ? 'OK · 1.57'
-        : calc.addTarget === 'BOTTOM'
-          ? `+${calc.ceilAdd} BOTTOM`
-          : calc.addTarget === 'TOP'
-            ? `+${calc.ceilAdd} TOP`
-            : 'N/A';
-
-    const cards = [
-      {
-        title: pdfLang === 'en' ? 'TOP / BOTTOM RATIO' : 'RAPPORTO TOP / BOTTOM',
-        val: `${ratioStr} vs ${topBottomAnalysis.targetRatioDisplay.toFixed(2)}`,
-        sub: pdfLang === 'en' ? `Variance ${deltaStr}` : `Scostamento ${deltaStr}`,
-        color: NAVY_RGB,
-      },
-      {
-        title: pdfLang === 'en' ? 'ORDERED TOP SKUs' : 'TOP SKU ORDINATI',
-        val: `${topBottomAnalysis.orderTopSkus} SKU`,
-        sub:
-          pdfLang === 'en'
-            ? `Cat: ${topBottomAnalysis.catalogTopSkus} (${topCov}%) · ${topBottomAnalysis.topStylesCount} styles`
-            : `Coll: ${topBottomAnalysis.catalogTopSkus} (${topCov}%) · ${topBottomAnalysis.topStylesCount} mod.`,
-        color: NAVY_RGB,
-      },
-      {
-        title: pdfLang === 'en' ? 'ORDERED BOTTOM SKUs' : 'BOTTOM SKU ORDINATI',
-        val: `${topBottomAnalysis.orderBottomSkus} SKU`,
-        sub:
-          pdfLang === 'en'
-            ? `Cat: ${topBottomAnalysis.catalogBottomSkus} (${bottomCov}%) · ${topBottomAnalysis.bottomStylesCount} styles`
-            : `Coll: ${topBottomAnalysis.catalogBottomSkus} (${bottomCov}%) · ${topBottomAnalysis.bottomStylesCount} mod.`,
-        color: GOLD_RGB,
-      },
-      {
-        title: pdfLang === 'en' ? 'RECOMMENDED REBALANCE' : 'BILANCIAMENTO',
-        val: rebalanceCardVal,
-        sub: `${pdfLang === 'en' ? 'Units' : 'Pezzi'}: ${topBottomAnalysis.unitsRatio?.toFixed(2) ?? 'N/A'} | ${pdfLang === 'en' ? 'Val' : 'Val'}: ${topBottomAnalysis.valueRatio?.toFixed(2) ?? 'N/A'}`,
-        color: accentRgb,
-      },
-    ];
-    const cardW = 43.5;
-    const cardGap = 2.66;
-    cards.forEach((c, idx) => {
-      const cx = 14 + idx * (cardW + cardGap);
-      doc.setFillColor(...CARD_BG_RGB);
-      doc.setDrawColor(...SOFT_BORDER_RGB);
-      doc.rect(cx, y, cardW, 20, 'FD');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.2);
-      doc.setTextColor(...MUTED_RGB);
-      doc.text(pdfSafe(c.title), cx + 2.5, y + 4.8);
-      doc.setFont('times', 'bold');
-      doc.setFontSize(12);
-      doc.setTextColor(...c.color);
-      doc.text(pdfSafe(c.val), cx + 2.5, y + 11.5);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.2);
-      doc.setTextColor(...MUTED_RGB);
-      doc.text(pdfSafe(c.sub).slice(0, 32), cx + 2.5, y + 16.8);
-    });
-    y += 26;
-
-    // 3. Visual Bar Chart (Order % SKU vs Collection Catalog % SKU)
-    y = ensurePmActiveSpace(doc, y, 56, sectionHeading, marketLabel, pdfLang);
-    doc.setFont('times', 'bold');
-    doc.setFontSize(11.5);
-    doc.setTextColor(...NAVY_RGB);
-    doc.text(
-      pdfLang === 'en'
-        ? 'Collection vs. Order Mix by Macro Analisi (% SKUs)'
-        : 'Mix Collezione vs. Ordine per Macro Analisi (% SKU)',
-      14,
-      y,
-    );
-    // Legend right aligned
-    doc.setFillColor(...NAVY_RGB);
-    doc.rect(122, y - 3.2, 3.2, 3.2, 'F');
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.2);
-    doc.setTextColor(...ESPRESSO_RGB);
-    doc.text(pdfLang === 'en' ? 'Active Order (%)' : 'Ordine Attivo (%)', 126.5, y - 0.6);
-    doc.setFillColor(...CAMEL_RGB);
-    doc.rect(158, y - 3.2, 3.2, 3.2, 'F');
-    doc.text(pdfLang === 'en' ? 'Collection (%)' : 'Catalogo (%)', 162.5, y - 0.6);
-
-    doc.setDrawColor(...CAMEL_RGB);
-    doc.line(14, y + 1.8, 196, y + 1.8);
-    y += 6.5;
-
-    const maxPct = Math.max(
-      10,
-      ...topBottomAnalysis.macroBreakdown.map((m) =>
-        Math.max(m.orderSkuPct, m.catalogSharePct),
-      ),
-    );
-    const barMaxW = 105;
-    for (const m of topBottomAnalysis.macroBreakdown) {
-      if (m.orderSkus === 0 && m.catalogSkus === 0) continue;
-      y = ensurePmActiveSpace(doc, y, 9.5, sectionHeading, marketLabel, pdfLang);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.3);
-      doc.setTextColor(...ESPRESSO_RGB);
-      doc.text(pdfSafe(m.label).slice(0, 22), 14, y + 3.2);
-
-      // Order bar
-      const ordW = (m.orderSkuPct / maxPct) * barMaxW;
-      doc.setFillColor(...NAVY_RGB);
-      if (ordW > 0.3) doc.rect(54, y, ordW, 2.7, 'F');
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.6);
-      doc.setTextColor(...NAVY_RGB);
-      doc.text(`${m.orderSkuPct.toFixed(1)}% (${m.orderSkus})`, 55.5 + ordW, y + 2.3);
-
-      // Catalog bar
-      const catW = (m.catalogSharePct / maxPct) * barMaxW;
-      doc.setFillColor(...CAMEL_RGB);
-      if (catW > 0.3) doc.rect(54, y + 3.2, catW, 2.7, 'F');
-      doc.setTextColor(...GOLD_RGB);
-      doc.text(`${m.catalogSharePct.toFixed(1)}% (${m.catalogSkus})`, 55.5 + catW, y + 5.5);
-
-      y += 8.2;
-    }
-
-    y += 3;
-
-    // 4. Full Macro Analisi Breakdown Table
-    y = ensurePmActiveSpace(doc, y, 32, sectionHeading, marketLabel, pdfLang);
-    doc.setFont('times', 'bold');
-    doc.setFontSize(11.5);
-    doc.setTextColor(...NAVY_RGB);
-    doc.text(
-      pdfLang === 'en'
-        ? 'Full Breakdown by Macro Analisi'
-        : 'Ripartizione Completa per Macro Analisi',
-      14,
-      y,
-    );
-    doc.setDrawColor(...CAMEL_RGB);
-    doc.line(14, y + 1.5, 196, y + 1.5);
-    y += 6;
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
-    doc.setTextColor(...CAMEL_RGB);
-    doc.text('MACRO ANALISI', 14, y);
-    doc.text('SKU ORD.', 56, y, {align: 'right'});
-    doc.text('% ORD.', 74, y, {align: 'right'});
-    doc.text('SKU COLL.', 94, y, {align: 'right'});
-    doc.text('% COLL.', 112, y, {align: 'right'});
-    doc.text('COPERT.', 130, y, {align: 'right'});
-    doc.text('MOD.', 144, y, {align: 'right'});
-    doc.text('PEZZI', 160, y, {align: 'right'});
-    doc.text('PZ/SKU', 175, y, {align: 'right'});
-    doc.text('BUDGET EUR', 196, y, {align: 'right'});
-    y += 4.5;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.6);
-    for (const m of topBottomAnalysis.macroBreakdown) {
-      if (m.orderSkus === 0 && m.catalogSkus === 0) continue;
-      y = ensurePmActiveSpace(doc, y, 5.2, sectionHeading, marketLabel, pdfLang);
-      if (m.macro === 'TOP' || m.macro === 'BOTTOM') {
-        doc.setFillColor(250, 245, 235);
-        doc.rect(14, y - 3.3, 182, 4.6, 'F');
-        doc.setFont('helvetica', 'bold');
-      } else {
-        doc.setFont('helvetica', 'normal');
-      }
-      doc.setTextColor(...ESPRESSO_RGB);
-      doc.text(pdfSafe(m.label), 14, y);
-      doc.text(String(m.orderSkus), 56, y, {align: 'right'});
-      doc.text(`${m.orderSkuPct.toFixed(1)}%`, 74, y, {align: 'right'});
-      doc.text(String(m.catalogSkus), 94, y, {align: 'right'});
-      doc.text(`${m.catalogSharePct.toFixed(1)}%`, 112, y, {align: 'right'});
-      doc.text(`${m.assortmentCoveragePct.toFixed(1)}%`, 130, y, {align: 'right'});
-      doc.text(String(m.orderStyles), 144, y, {align: 'right'});
-      doc.text(m.orderUnits.toLocaleString('it-IT'), 160, y, {align: 'right'});
-      doc.text(m.avgUnitsPerSku.toFixed(1), 175, y, {align: 'right'});
-      doc.text(Math.round(m.orderValue).toLocaleString('it-IT'), 196, y, {align: 'right'});
-      y += 4.8;
-    }
-
-    y += 3;
-
-    // 5. TOP vs BOTTOM Subgroups Breakdown
-    y = ensurePmActiveSpace(doc, y, 28, sectionHeading, marketLabel, pdfLang);
-    doc.setFont('times', 'bold');
-    doc.setFontSize(11.5);
-    doc.setTextColor(...NAVY_RGB);
-    doc.text(
-      pdfLang === 'en'
-        ? 'TOP vs. BOTTOM Subgroups Breakdown'
-        : 'Dettaglio Sottogruppi TOP vs. BOTTOM',
-      14,
-      y,
-    );
-    doc.setDrawColor(...CAMEL_RGB);
-    doc.line(14, y + 1.5, 196, y + 1.5);
-    y += 6;
-
-    const sgSections = [
-      {
-        title: pdfLang === 'en' ? 'TOP Families' : 'Famiglie TOP',
-        items: topBottomAnalysis.topSubgroups,
-      },
-      {
-        title: pdfLang === 'en' ? 'BOTTOM Families' : 'Famiglie BOTTOM',
-        items: topBottomAnalysis.bottomSubgroups,
-      },
-    ];
-    for (const sec of sgSections) {
-      y = ensurePmActiveSpace(doc, y, 12, sectionHeading, marketLabel, pdfLang);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
-      doc.setTextColor(...CAMEL_RGB);
-      doc.text(sec.title.toUpperCase(), 14, y);
-      doc.text('ORD. / COLL. SKU', 120, y, {align: 'right'});
-      doc.text(pdfLang === 'en' ? 'UNITS' : 'PEZZI', 155, y, {align: 'right'});
-      doc.text(pdfLang === 'en' ? '% GROUP' : '% GRUPPO', 196, y, {align: 'right'});
-      y += 4.3;
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.6);
-      doc.setTextColor(...ESPRESSO_RGB);
-      for (const sg of sec.items) {
-        y = ensurePmActiveSpace(doc, y, 4.8, sectionHeading, marketLabel, pdfLang);
-        doc.text(pdfSafe(sg.sottogruppo), 14, y);
-        doc.text(`${sg.orderSkus} / ${sg.catalogSkus}`, 120, y, {align: 'right'});
-        doc.text(sg.orderUnits.toLocaleString('it-IT'), 155, y, {align: 'right'});
-        doc.text(`${sg.shareInsideMacroPct.toFixed(1)}%`, 196, y, {align: 'right'});
-        y += 4.3;
-      }
-      y += 2;
-    }
-
-    // 6. Ordered SKUs Inventory (respecting active filter/search)
-    const skuRowsToPrint = filteredTopBottomSkus ?? topBottomAnalysis.orderedSkus;
-    y = ensurePmActiveSpace(doc, y, 24, sectionHeading, marketLabel, pdfLang);
-    y += 2;
-    doc.setFont('times', 'bold');
-    doc.setFontSize(11.5);
-    doc.setTextColor(...NAVY_RGB);
-    const filterNote =
-      tbMacroFilter !== 'all' || tbSkuSearch.trim()
-        ? ` [${tbMacroFilter !== 'all' ? tbMacroFilter : 'ALL'}${tbSkuSearch.trim() ? ` · "${tbSkuSearch.trim()}"` : ''}]`
-        : '';
-    doc.text(
-      pdfSafe(
-        pdfLang === 'en'
-          ? `Ordered SKU Inventory (${skuRowsToPrint.length})${filterNote}`
-          : `Inventario SKU per Macro Analisi (${skuRowsToPrint.length})${filterNote}`,
-      ),
-      14,
-      y,
-    );
-    doc.setDrawColor(...CAMEL_RGB);
-    doc.line(14, y + 1.5, 196, y + 1.5);
-    y += 5.8;
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7);
-    doc.setTextColor(...CAMEL_RGB);
-    doc.text(pdfLang === 'en' ? 'STYLE / CODE' : 'MODELLO / CODICE', 14, y);
-    doc.text(pdfLang === 'en' ? 'COLOR' : 'COLORE', 72, y);
-    doc.text('MACRO', 112, y);
-    doc.text(pdfLang === 'en' ? 'SUBGROUP' : 'SOTTOGRUPPO', 135, y);
-    doc.text(pdfLang === 'en' ? 'PCS' : 'PZ', 173, y, {align: 'right'});
-    doc.text('BUDGET EUR', 196, y, {align: 'right'});
-    y += 4.3;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.2);
-    doc.setTextColor(...ESPRESSO_RGB);
-    for (const item of skuRowsToPrint) {
-      y = ensurePmActiveSpace(doc, y, 4.8, sectionHeading, marketLabel, pdfLang);
-      doc.text(pdfSafe(`${item.styleName} (#${item.styleNumber})`).slice(0, 34), 14, y);
-      doc.text(pdfSafe(item.colorName).slice(0, 22), 72, y);
-      doc.text(pdfSafe(item.macroAnalisi), 112, y);
-      doc.text(pdfSafe(item.sottogruppo).slice(0, 20), 135, y);
-      doc.text(String(item.units), 173, y, {align: 'right'});
-      doc.text(Math.round(item.value).toLocaleString('it-IT'), 196, y, {align: 'right'});
-      y += 4.2;
-    }
-
-    // 7. Ordered Look Figurini & Integration Proposals Detached by Garderobe
-    if (topBottomAnalysis.orderedGarderobeBlocks.length > 0) {
-      y += 2;
-      y = await renderTopBottomGarderobeBlocks({
-        doc,
-        y,
-        blocks: topBottomAnalysis.orderedGarderobeBlocks,
-        priorityMacro: topBottomAnalysis.recommendedPriorityMacro,
-        pdfLang,
-        checkSpace: (currY, needed) =>
-          ensurePmActiveSpace(doc, currY, needed, sectionHeading, marketLabel, pdfLang),
-      });
-    }
   } else if (activeTab === 'sizes') {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(...ESPRESSO_RGB);
-    doc.text(
-      pdfSafe(
-        `${pdfLang === 'en' ? 'Specification' : 'Specifica'}: ${selectedSpecLabel ?? 'All'}  |  ${pdfLang === 'en' ? 'Core 46 (M)' : 'Taglia 46 (M)'}: ${sizeAnalysis.coreSizeActualPct.toFixed(1)}% vs ${sizeAnalysis.coreSizeBenchmarkPct.toFixed(1)}%  |  ${pdfLang === 'en' ? 'Band 44-48' : 'Fascia 44-48'}: ${sizeAnalysis.centralBandActualPct.toFixed(1)}%`,
-      ),
-      14,
+    y = renderPmActiveSizes({
+      doc,
       y,
-    );
-    y += 7;
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(...CAMEL_RGB);
-    const sCols = [14, 38, 66, 98, 132, 168];
-    doc.text(pdfLang === 'en' ? 'SIZE' : 'TAGLIA', sCols[0], y);
-    doc.text(pdfLang === 'en' ? 'UNITS' : 'PEZZI', sCols[1], y);
-    doc.text(pdfLang === 'en' ? 'ORDER %' : 'ORDINE %', sCols[2], y);
-    doc.text(pdfLang === 'en' ? 'IDEAL %' : 'IDEALE %', sCols[3], y);
-    doc.text(sizeAnalysis.hasSellOutBenchmark ? 'SELL-OUT %' : 'BENCHMARK %', sCols[4], y);
-    doc.text('DELTA (pp)', sCols[5], y);
-    y += 5;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...ESPRESSO_RGB);
-    for (const pt of sizeAnalysis.points) {
-      y = ensurePmActiveSpace(doc, y, 5.2, sectionHeading, marketLabel, pdfLang);
-      doc.text(pdfSafe(pt.sizeLabel), sCols[0], y);
-      doc.text(pt.actualUnits.toLocaleString('it-IT'), sCols[1], y);
-      doc.text(`${pt.actualPct.toFixed(1)}%`, sCols[2], y);
-      doc.text(`${pt.idealPct.toFixed(1)}%`, sCols[3], y);
-      doc.text(
-        pt.sellOutPct !== null
-          ? `${pt.sellOutPct.toFixed(1)}%`
-          : `${pt.activeBenchmarkPct.toFixed(1)}%`,
-        sCols[4],
-        y,
-      );
-      doc.text(`${pt.deltaPct > 0 ? '+' : ''}${pt.deltaPct.toFixed(1)}`, sCols[5], y);
-      y += 4.8;
-    }
-
-    y += 4;
-    for (const alert of sizeAnalysis.alerts) {
-      y = ensurePmActiveSpace(doc, y, 12, sectionHeading, marketLabel, pdfLang);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.2);
-      doc.setTextColor(...NAVY_RGB);
-      doc.text(pdfSafe(alert.title), 14, y);
-      y += 4.2;
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.8);
-      doc.setTextColor(...MUTED_RGB);
-      const wrapped = doc.splitTextToSize(pdfSafe(alert.detail), 182) as string[];
-      doc.text(wrapped, 14, y);
-      y += wrapped.length * 4 + 2;
-    }
+      sectionHeading,
+      marketLabel,
+      pdfLang,
+      sizeAnalysis,
+      selectedSpecLabel,
+    });
   } else if (activeTab === 'colors') {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(...NAVY_RGB);
-    doc.text(
-      pdfSafe(
-        `Standard ${colorAnalysis.carryOverPct.toFixed(1)}% / Fashion ${colorAnalysis.fashionPct.toFixed(1)}%  -  ${colorAnalysis.trafficLight.label}`,
-      ),
-      14,
+    y = renderPmActiveColors({
+      doc,
       y,
-    );
-    y += 5;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.8);
-    doc.setTextColor(...MUTED_RGB);
-    const tlLines = doc.splitTextToSize(pdfSafe(colorAnalysis.trafficLight.summary), 182) as string[];
-    doc.text(tlLines, 14, y);
-    y += tlLines.length * 4 + 3;
-
-    if (colorViewMode === 'codes') {
-      const q = colorSearch.trim().toLowerCase();
-      const filteredCodes = colorAnalysis.entries.filter((c) => {
-        if (colorClassFilter !== 'all' && c.classification !== colorClassFilter) return false;
-        if (!q) return true;
-        return (
-          c.colorName.toLowerCase().includes(q) ||
-          c.colorCode.toLowerCase().includes(q) ||
-          c.macroBlockTitle.toLowerCase().includes(q)
-        );
-      });
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.4);
-      doc.setTextColor(...CAMEL_RGB);
-      doc.text('COLOR CODE (JOOR)', 14, y);
-      doc.text('MACRO-BLOCK', 82, y);
-      doc.text('CLASS', 132, y);
-      doc.text('UNITS', 162, y, {align: 'right'});
-      doc.text('BUDGET EUR', 196, y, {align: 'right'});
-      y += 4.8;
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(...ESPRESSO_RGB);
-      for (const c of filteredCodes) {
-        y = ensurePmActiveSpace(doc, y, 4.8, sectionHeading, marketLabel, pdfLang);
-        doc.text(pdfSafe(c.colorName).slice(0, 34), 14, y);
-        doc.text(pdfSafe(c.macroBlockTitle).slice(0, 24), 82, y);
-        doc.text(pdfSafe(c.classification.toUpperCase()), 132, y);
-        doc.text(String(c.units), 162, y, {align: 'right'});
-        doc.text(Math.round(c.value).toLocaleString('it-IT'), 196, y, {align: 'right'});
-        y += 4.4;
-      }
-    } else {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(...CAMEL_RGB);
-      doc.text('MACRO-BLOCK', 14, y);
-      doc.text('CLASS', 92, y);
-      doc.text('VAR.', 122, y, {align: 'right'});
-      doc.text('UNITS', 142, y, {align: 'right'});
-      doc.text('BUDGET EUR', 170, y, {align: 'right'});
-      doc.text('% TEXTILE', 196, y, {align: 'right'});
-      y += 4.8;
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(...ESPRESSO_RGB);
-      for (const b of colorAnalysis.macroBlocks) {
-        if (b.units === 0 && b.value === 0) continue;
-        y = ensurePmActiveSpace(doc, y, 5, sectionHeading, marketLabel, pdfLang);
-        doc.text(pdfSafe(b.title).slice(0, 38), 14, y);
-        doc.text(pdfSafe(b.classificationState.toUpperCase()), 92, y);
-        doc.text(String(b.colorCount), 122, y, {align: 'right'});
-        doc.text(String(b.units), 142, y, {align: 'right'});
-        doc.text(Math.round(b.value).toLocaleString('it-IT'), 170, y, {align: 'right'});
-        doc.text(b.isMetalBlock ? 'Excl.' : `${b.budgetSharePct.toFixed(1)}%`, 196, y, {
-          align: 'right',
-        });
-        y += 4.6;
-      }
-    }
+      sectionHeading,
+      marketLabel,
+      pdfLang,
+      colorAnalysis,
+      colorViewMode,
+      colorClassFilter,
+      colorSearch,
+    });
   } else if (activeTab === 'depth') {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
@@ -3339,7 +3183,7 @@ export async function exportProductManagerActiveTabPdf(
 
   forceDownloadPdf(
     doc,
-    `garderobe-${tabTitles[activeTab].slug}-${sanitizeFilenameSlug(marketLabel)}.pdf`,
+    `garderobe-${PM_TAB_TITLES[activeTab].slug}-${sanitizeFilenameSlug(marketLabel)}.pdf`,
   );
 }
 
