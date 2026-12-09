@@ -41,6 +41,21 @@ export interface OrderRow {
   macroAnalisi?: string;
   sottogruppo?: string;
   sizeUnits?: Record<string, number>;
+  retailValue?: number;
+  season?: string;
+}
+
+export interface SourceOrderFileStat {
+  fileName: string;
+  fileRows: number;
+  parsedRows: number;
+  units: number;
+  value: number;
+  declaredUnits?: number | null;
+  declaredValue?: number | null;
+  declaredMatch?: boolean | null;
+  valueSource?: string;
+  verificationAttempts?: number;
 }
 
 export interface OrderStats {
@@ -48,6 +63,37 @@ export interface OrderStats {
   parsedRows: number;
   fileUnits: number;
   fileValue: number;
+  sourceFiles?: SourceOrderFileStat[];
+}
+
+export interface OrderReportReconciliation {
+  sourceFiles: SourceOrderFileStat[];
+  attachedFilesCount: number;
+  attachedUnits: number;
+  attachedValue: number;
+  loadedOrdersUnits: number;
+  loadedOrdersValue: number;
+  scopeOrdersUnits: number;
+  scopeOrdersValue: number;
+  isMarketFiltered: boolean;
+  reportBUnits: number;
+  reportBValue: number;
+  reportCUnits: number;
+  reportCValue: number;
+  reportAUnits: number;
+  reportAValue: number;
+  reportAExcludedAccessoriesUnits: number;
+  reportAExcludedAccessoriesValue: number;
+  unitsDeltaB: number;
+  valueDeltaB: number;
+  unitsDeltaC: number;
+  valueDeltaC: number;
+  unitsDeltaA: number;
+  valueDeltaA: number;
+  declaredMismatchFiles: string[];
+  exactMatchAttachedVsReport: boolean;
+  exactMatchScopeVsReport: boolean;
+  exactMatchAll: boolean;
 }
 
 export interface LookItem {
@@ -133,6 +179,7 @@ export interface SanityReport {
   areaUnits: number;
   areaValue: number;
   areaSumMatchesTotal: boolean;
+  sourceFiles?: SourceOrderFileStat[];
   ok: boolean;
 }
 
@@ -192,7 +239,13 @@ export interface SellOutColumnMap {
   size: string;
   purchased: string;
   sold: string;
+  soldFullPrice?: string;
   stock: string;
+  retailPrice?: string;
+  costPrice?: string;
+  season?: string;
+  saleWeek?: string;
+  store?: string;
 }
 
 export interface SellOutParsedDataset {
@@ -209,7 +262,13 @@ export interface SellOutRow {
   size: string;
   purchased: number;
   sold: number;
+  soldFullPrice?: number;
   stock: number;
+  retailPrice?: number;
+  costPrice?: number;
+  season?: string;
+  saleWeek?: number;
+  store?: string;
 }
 
 export type BenchmarkCategory =

@@ -1,6 +1,6 @@
 import {toast} from 'sonner';
 import {exportTableExcel} from '../lib/exporters';
-import {formatEuro} from '../lib/parsers';
+import {formatEuro, formatEuroExact} from '../lib/parsers';
 import type {
   CustomMappingMap,
   CustomMappingTarget,
@@ -142,6 +142,76 @@ export function SanityCheckModal({
               ok={report.areaSumMatchesTotal}
             />
 
+            {report.sourceFiles && report.sourceFiles.length > 0 && (
+              <div className="mt-5 border border-border bg-card/60 p-3.5">
+                <p className="eyebrow mb-2">
+                  Check per File Allegato ({report.sourceFiles.length})
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs tabular-nums">
+                    <thead>
+                      <tr className="border-b border-border text-left text-[11px] text-muted-foreground">
+                        <th className="py-1.5 pr-2 font-medium">File allegato</th>
+                        <th className="py-1.5 pr-2 text-right font-medium">Righe</th>
+                        <th className="py-1.5 pr-2 text-right font-medium">Pezzi</th>
+                        <th className="py-1.5 pr-2 text-right font-medium">Importo (€)</th>
+                        <th className="py-1.5 text-right font-medium">Totale nel file</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.sourceFiles.map((sf, i) => (
+                        <tr key={`${sf.fileName}-${i}`} className="border-b border-border/60">
+                          <td className="py-1.5 pr-2 font-medium text-foreground">
+                            {sf.fileName}
+                          </td>
+                          <td className="py-1.5 pr-2 text-right">{sf.parsedRows}</td>
+                          <td className="py-1.5 pr-2 text-right font-medium">
+                            {sf.units.toLocaleString('it-IT')}
+                          </td>
+                          <td className="py-1.5 pr-2 text-right font-medium">
+                            {formatEuroExact(sf.value)}
+                          </td>
+                          <td
+                            className={cn(
+                              'py-1.5 text-right',
+                              sf.declaredMatch === false
+                                ? 'font-medium text-destructive'
+                                : sf.declaredMatch === true
+                                  ? 'text-success'
+                                  : 'text-muted-foreground',
+                            )}
+                          >
+                            {sf.declaredUnits !== null && sf.declaredUnits !== undefined
+                              ? `${sf.declaredUnits.toLocaleString('it-IT')} pz${sf.declaredValue !== null && sf.declaredValue !== undefined ? ` · ${formatEuroExact(sf.declaredValue)}` : ''} (${sf.declaredMatch === false ? 'DIFF' : sf.declaredMatch === true ? 'OK' : 'PZ OK'})`
+                              : sf.declaredValue !== null && sf.declaredValue !== undefined
+                                ? `${formatEuroExact(sf.declaredValue)} (${sf.declaredMatch === false ? 'DIFF' : 'OK'})`
+                                : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A]">
+                        <td className="py-2 pr-2">
+                          TOTALE FILE ALLEGATI ({report.sourceFiles.length})
+                        </td>
+                        <td className="py-2 pr-2 text-right">{report.fileRows}</td>
+                        <td className="py-2 pr-2 text-right">
+                          {report.fileUnits.toLocaleString('it-IT')}
+                        </td>
+                        <td className="py-2 pr-2 text-right">
+                          {formatEuroExact(report.fileValue)}
+                        </td>
+                        <td className="py-2 text-right text-success">
+                          {report.ok ? 'IDENTICO' : 'VERIFICA'}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            )}
+
             {Math.abs(report.unmatchedUnits) < 0.001 && report.unmatchedItems.length === 0 ? (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-success">
@@ -263,6 +333,29 @@ export function SanityCheckModal({
                         );
                       })}
                     </tbody>
+                    {report.unmatchedItems.length > 0 && (
+                      <tfoot>
+                        <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                          <td colSpan={4} className="py-2 pr-2">
+                            TOTAL ({report.unmatchedItems.length})
+                          </td>
+                          <td className="py-2 pr-2 text-right">
+                            {report.unmatchedItems
+                              .reduce((s, i) => s + i.units, 0)
+                              .toLocaleString('it-IT')}
+                          </td>
+                          <td className="py-2 pr-2 text-right">
+                            {formatEuro(
+                              report.unmatchedItems.reduce(
+                                (s, i) => s + i.value,
+                                0,
+                              ),
+                            )}
+                          </td>
+                          <td className="py-2" />
+                        </tr>
+                      </tfoot>
+                    )}
                   </table>
                 </div>
               </div>

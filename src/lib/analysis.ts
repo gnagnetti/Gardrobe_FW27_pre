@@ -7,6 +7,7 @@ import type {
   LookItem,
   LookPhotoMap,
   MarketArea,
+  OrderReportReconciliation,
   OrderRow,
   OrderStats,
   RefRow,
@@ -497,10 +498,111 @@ export function buildSanityReport(
     areaUnits,
     areaValue,
     areaSumMatchesTotal,
+    sourceFiles: stats.sourceFiles,
     ok:
       stats.fileRows === stats.parsedRows &&
       Math.abs(stats.fileUnits - parsedUnits) < 0.001 &&
-      areaSumMatchesTotal,
+      Math.abs(stats.fileValue - parsedValue) < 0.01 &&
+      areaSumMatchesTotal &&
+      (stats.sourceFiles ?? []).every((sf) => sf.declaredMatch !== false),
+  };
+}
+
+export function buildOrderReportReconciliation(params: {
+  orderStats?: OrderStats | null;
+  allOrders: OrderRow[];
+  scopeOrders: OrderRow[];
+  reportBUnits: number;
+  reportBValue: number;
+  reportCUnits: number;
+  reportCValue: number;
+  reportAUnits: number;
+  reportAValue: number;
+}): OrderReportReconciliation {
+  const {
+    orderStats,
+    allOrders,
+    scopeOrders,
+    reportBUnits,
+    reportBValue,
+    reportCUnits,
+    reportCValue,
+    reportAUnits,
+    reportAValue,
+  } = params;
+
+  const loadedOrdersUnits = allOrders.reduce((s, o) => s + o.units, 0);
+  const loadedOrdersValue = allOrders.reduce((s, o) => s + o.value, 0);
+  const scopeOrdersUnits = scopeOrders.reduce((s, o) => s + o.units, 0);
+  const scopeOrdersValue = scopeOrders.reduce((s, o) => s + o.value, 0);
+
+  const attachedUnits = orderStats?.fileUnits ?? loadedOrdersUnits;
+  const attachedValue = orderStats?.fileValue ?? loadedOrdersValue;
+  const sourceFiles = orderStats?.sourceFiles ?? [];
+  const attachedFilesCount = sourceFiles.length > 0 ? sourceFiles.length : (allOrders.length > 0 ? 1 : 0);
+
+  const isMarketFiltered =
+    Math.abs(loadedOrdersUnits - scopeOrdersUnits) >= 0.001 ||
+    Math.abs(loadedOrdersValue - scopeOrdersValue) >= 0.01;
+
+  const reportAExcludedAccessoriesUnits = Math.max(0, scopeOrdersUnits - reportAUnits);
+  const reportAExcludedAccessoriesValue = Math.max(0, scopeOrdersValue - reportAValue);
+
+  const unitsDeltaB = reportBUnits - attachedUnits;
+  const valueDeltaB = reportBValue - attachedValue;
+  const unitsDeltaC = reportCUnits - attachedUnits;
+  const valueDeltaC = reportCValue - attachedValue;
+  const unitsDeltaA = reportAUnits + reportAExcludedAccessoriesUnits - attachedUnits;
+  const valueDeltaA = reportAValue + reportAExcludedAccessoriesValue - attachedValue;
+
+  const exactMatchAttachedVsReport =
+    Math.abs(unitsDeltaB) < 0.001 &&
+    Math.abs(valueDeltaB) < 0.01 &&
+    Math.abs(unitsDeltaC) < 0.001 &&
+    Math.abs(valueDeltaC) < 0.01 &&
+    Math.abs(unitsDeltaA) < 0.001 &&
+    Math.abs(valueDeltaA) < 0.01;
+
+  const exactMatchScopeVsReport =
+    Math.abs(reportBUnits - scopeOrdersUnits) < 0.001 &&
+    Math.abs(reportBValue - scopeOrdersValue) < 0.01 &&
+    Math.abs(reportCUnits - scopeOrdersUnits) < 0.001 &&
+    Math.abs(reportCValue - scopeOrdersValue) < 0.01 &&
+    Math.abs(reportAUnits + reportAExcludedAccessoriesUnits - scopeOrdersUnits) < 0.001 &&
+    Math.abs(reportAValue + reportAExcludedAccessoriesValue - scopeOrdersValue) < 0.01;
+
+  const declaredMismatchFiles = sourceFiles
+    .filter((sf) => sf.declaredMatch === false)
+    .map((sf) => sf.fileName);
+
+  return {
+    sourceFiles,
+    attachedFilesCount,
+    attachedUnits,
+    attachedValue,
+    loadedOrdersUnits,
+    loadedOrdersValue,
+    scopeOrdersUnits,
+    scopeOrdersValue,
+    isMarketFiltered,
+    reportBUnits,
+    reportBValue,
+    reportCUnits,
+    reportCValue,
+    reportAUnits,
+    reportAValue,
+    reportAExcludedAccessoriesUnits,
+    reportAExcludedAccessoriesValue,
+    unitsDeltaB,
+    valueDeltaB,
+    unitsDeltaC,
+    valueDeltaC,
+    unitsDeltaA,
+    valueDeltaA,
+    declaredMismatchFiles,
+    exactMatchAttachedVsReport,
+    exactMatchScopeVsReport,
+    exactMatchAll: exactMatchAttachedVsReport && declaredMismatchFiles.length === 0,
   };
 }
 

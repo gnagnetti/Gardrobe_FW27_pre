@@ -163,6 +163,10 @@ export const PM_COPY = {
     printGeneratingToast: 'Esportazione PDF della vista attiva…',
     printErrorToast: 'Impossibile esportare la vista attiva.',
     exportPdfBtn: 'Esporta Report PDF',
+    exportRevisedExcelBtn: 'Ordine Rivisto (.xlsx)',
+    excelGeneratingToast: 'Generazione Ordine Rivisto (.xlsx)…',
+    excelSuccessToast: (file: string) => `File "${file}" esportato (Ordine + Simulazione).`,
+    excelErrorToast: 'Impossibile esportare Ordine Rivisto (.xlsx).',
     printBtn: 'Stampa',
     backBtn: 'Torna alla Collezione',
     sellOutActiveTitle: 'Benchmark Sell-Out Reale attivo',
@@ -184,8 +188,11 @@ export const PM_COPY = {
       size: 'Taglia',
       purchased: 'Acquistato',
       sold: 'Venduto',
+      soldFullPrice: 'Venduto Prezzo Pieno (opz.)',
       stock: 'Giacenza',
     },
+    mapperFullPriceHint:
+      'Se "Venduto Prezzo Pieno" non viene mappato, il sistema utilizza automaticamente la colonna "Venduto".',
     kpiBudgetTitle: 'Budget FW27 in Analisi',
     kpiUnitsSkusModels: (units: string, skus: number, models: number) =>
       `${units} pz · ${skus} SKU · ${models} modelli`,
@@ -221,11 +228,15 @@ export const PM_COPY = {
       kpiRebalanceTitle: 'Bilanciamento Consigliato',
       kpiUnitsRatioSub: (uRatio: string, vRatio: string) =>
         `Rapporto Pezzi: ${uRatio} · Rapporto Valore: ${vRatio}`,
-      chartTitle: 'Mix Collezione vs. Ordine per Macro Analisi (SKU %)',
+      chartTitle: 'Ordine Attivo vs. Sell-Out Prezzo Pieno per Macro Analisi (%)',
       chartSub:
-        'Confronto tra la quota SKU dell’ordine attivo e l’architettura ufficiale Luisa Spagnoli (340 SKU · Top/Bottom 1,57).',
+        'Confronto tra la quota SKU dell’ordine attivo (% SKU) e la percentuale di pezzi venduti a prezzo pieno dal file Sell-Out caricato.',
       seriesOrderPct: 'Ordine Attivo (% SKU)',
       seriesCatalogPct: 'Catalogo Collezione (% SKU)',
+      seriesSellOutFullPricePct: 'Sell-Out Prezzo Pieno (%)',
+      sellOutMissingHint:
+        'Carica un file Sell-Out ("Importa Sell-Out Attuale") per visualizzare la % venduta a prezzo pieno per Macro Analisi.',
+      colSellOutFullPrice: 'Sell-Out P. Pieno %',
       rebalancePanelTitle: 'Calcolatore Ribilanciamento Merchandiser',
       rebalancePanelSub: (target: string) =>
         `Verifica automatica rispetto al rapporto obiettivo ${target}`,
@@ -238,7 +249,7 @@ export const PM_COPY = {
       actionLabel: 'Azione Merchandising Suggerita',
       macroTableTitle: 'Ripartizione Completa per Macro Analisi',
       macroTableSub:
-        'Analisi di SKU, modelli, quantità e budget wholesale per ciascun macro-gruppo rispetto al catalogo di collezione.',
+        'Analisi di SKU, modelli, quantità, budget wholesale e sell-out a prezzo pieno per ciascun macro-gruppo.',
       colMacro: 'Macro Analisi',
       colOrderSkus: 'SKU Ordine',
       colOrderSkuPct: '% SKU Ordine',
@@ -351,6 +362,14 @@ export const PM_COPY = {
         'Ripartizione Standard vs. Fashion nei 8 Macro-Blocchi tessili (Blocco 9 escluso)',
       stackedSubCodes: 'Budget impilato Standard vs. Fashion per singolo reparto',
       stackedEmpty: 'Nessun dato colore tessile da visualizzare.',
+      sellOutBlockTitle: 'Venduto a Prezzo Pieno per Macro-Blocco (%)',
+      sellOutBlockSub:
+        'Percentuale di pezzi venduti a prezzo pieno sul totale acquistato dal file Sell-Out caricato (es. 5 su 10 = 50,0%).',
+      sellOutBlockEmpty:
+        'Carica un file Sell-Out per visualizzare la % venduta a prezzo pieno per ciascun macro colore.',
+      sellOutSoldLabel: 'Venduti Prezzo Pieno:',
+      sellOutPurchasedLabel: 'Acquistati:',
+      colSellOutFullPrice: 'Sell-Out P. Pieno %',
       clusterChartTitle: 'Grafico a Barre Colori Ordinati per Cluster Cromatico',
       clusterChartDesc:
         'Tutti i colori della collezione ordinati e raggruppati per famiglia cromatica; ogni barra adotta il colore del cluster (Nero, Blu, Grigio, Cammello, Marrone, Verde, Bordeaux/Rosso, Giallo, Oro/Metalli).',
@@ -551,6 +570,40 @@ export const PM_COPY = {
       consolidatedLabel: 'Ordine Consolidato FW27',
       netAvgName: 'Media Rete MultiNegozio',
     },
+    reconciliation: {
+      title: 'Check Integrità Totali · File Allegati vs. Report Scaricato',
+      identicalBadge: 'IDENTICO · 0 SCOSTAMENTI',
+      scopeIdenticalBadge: 'PERIMETRO IDENTICO · FILTRO AREA ATTIVO',
+      mismatchBadge: 'DISCREPANZA RILEVATA',
+      attachedLabel: (n: number) => `File allegati (${n})`,
+      reportBLabel: 'Report B (Top/Bottom)',
+      reportALabel: 'Report A (Curva + Acc.)',
+      reportCLabel: 'Report C (Matrice Colore)',
+      accessoriesNote: (u: string, val: string) =>
+        `incl. ${u} pz (${val}) accessori/taglia unica`,
+      marketWarning: (allU: string, allVal: string, scopeU: string, scopeVal: string) =>
+        `Filtro Area/Paese attivo: i file allegati contengono ${allU} pz (${allVal}), il perimetro attivo in analisi è ${scopeU} pz (${scopeVal}). Imposta "All markets" per esportare il 100% dei file allegati.`,
+      declaredWarning: (files: string[]) =>
+        `Attenzione: riga Totale dichiarata nel file diversa dalle righe articoli in: ${files.join(', ')}.`,
+      showDetails: 'Dettaglio per file',
+      hideDetails: 'Nascondi dettaglio',
+      colFile: 'File allegato',
+      colRows: 'Righe',
+      colUnits: 'Pezzi',
+      colValue: 'Importo (€)',
+      colDeclared: 'Totale dichiarato file',
+      colStatus: 'Esito',
+      declaredOk: 'Coerente',
+      declaredMismatch: 'Scostamento interno',
+      declaredNa: 'Non presente',
+      totalRow: 'TOTALE FILE ALLEGATI',
+      exportSuccessToast: (file: string, units: string, val: string) =>
+        `Report "${file}" esportato (${units} pz · ${val}) — Totali IDENTICI ai file allegati.`,
+      exportScopeToast: (file: string, units: string, val: string, attUnits: string, attVal: string) =>
+        `Report "${file}" esportato (${units} pz · ${val}). File allegati completi: ${attUnits} pz · ${attVal}.`,
+      exportMismatchToast: (file: string, units: string, val: string) =>
+        `Report "${file}" esportato (${units} pz · ${val}) — Rilevato scostamento rispetto ai file allegati.`,
+    },
     printTitle: (m: string) => `Sintesi Completa per Stampa (${m})`,
     printSummary: (
       band: string,
@@ -590,6 +643,10 @@ export const PM_COPY = {
     printGeneratingToast: 'Exporting active view PDF…',
     printErrorToast: 'Unable to export the active view.',
     exportPdfBtn: 'Export PDF Report',
+    exportRevisedExcelBtn: 'Revised Order (.xlsx)',
+    excelGeneratingToast: 'Generating Revised Order (.xlsx)…',
+    excelSuccessToast: (file: string) => `File "${file}" exported (Ordine + Simulazione).`,
+    excelErrorToast: 'Unable to export Revised Order (.xlsx).',
     printBtn: 'Print',
     backBtn: 'Back to Collection',
     sellOutActiveTitle: 'Live Sell-Out Benchmark Active',
@@ -611,8 +668,11 @@ export const PM_COPY = {
       size: 'Size',
       purchased: 'Purchased',
       sold: 'Sold',
+      soldFullPrice: 'Full-Price Sold (opt.)',
       stock: 'Stock on Hand',
     },
+    mapperFullPriceHint:
+      'If "Full-Price Sold" is unmapped, the analyzer automatically uses the "Sold" column.',
     kpiBudgetTitle: 'FW27 Budget in Scope',
     kpiUnitsSkusModels: (units: string, skus: number, models: number) =>
       `${units} pcs · ${skus} SKUs · ${models} styles`,
@@ -648,11 +708,15 @@ export const PM_COPY = {
       kpiRebalanceTitle: 'Recommended Rebalance',
       kpiUnitsRatioSub: (uRatio: string, vRatio: string) =>
         `Units Ratio: ${uRatio} · Value Ratio: ${vRatio}`,
-      chartTitle: 'Collection vs. Order Mix by Macro Analisi (SKU %)',
+      chartTitle: 'Active Order vs. Full-Price Sell-Out by Macro Analisi (%)',
       chartSub:
-        'Compares active order SKU share against the official Luisa Spagnoli collection architecture (340 SKUs · Top/Bottom 1.57).',
+        'Compares active order SKU share (% SKUs) against full-price pieces sold % from the uploaded Sell-Out file.',
       seriesOrderPct: 'Active Order (% SKUs)',
       seriesCatalogPct: 'Collection Catalog (% SKUs)',
+      seriesSellOutFullPricePct: 'Full-Price Sell-Out (%)',
+      sellOutMissingHint:
+        'Upload a Sell-Out file ("Import Actual Sell-Out") to display full-price sell-out % per Macro Analisi.',
+      colSellOutFullPrice: 'Full-Price Sell-Out %',
       rebalancePanelTitle: 'Merchandiser Rebalance Calculator',
       rebalancePanelSub: (target: string) =>
         `Automated check against target ratio ${target}`,
@@ -665,7 +729,7 @@ export const PM_COPY = {
       actionLabel: 'Suggested Merchandising Action',
       macroTableTitle: 'Full Breakdown by Macro Analisi',
       macroTableSub:
-        'SKUs, styles, units, and wholesale budget by macro category compared against the collection catalog.',
+        'SKUs, styles, units, wholesale budget, and full-price sell-out % by macro category.',
       colMacro: 'Macro Analisi',
       colOrderSkus: 'Order SKUs',
       colOrderSkuPct: 'Order SKU %',
@@ -778,6 +842,14 @@ export const PM_COPY = {
         'Standard vs. Fashion split across the 8 textile Macro-Blocks (Block 9 excluded)',
       stackedSubCodes: 'Stacked Standard vs. Fashion budget by department',
       stackedEmpty: 'No textile color data to display.',
+      sellOutBlockTitle: 'Full-Price Sell-Out by Macro-Block (%)',
+      sellOutBlockSub:
+        'Percentage of pieces sold at full price over purchased quantity from the uploaded Sell-Out file (e.g. 5 of 10 = 50.0%).',
+      sellOutBlockEmpty:
+        'Upload a Sell-Out file to display full-price sell-out % for each color macro-block.',
+      sellOutSoldLabel: 'Full-Price Sold:',
+      sellOutPurchasedLabel: 'Purchased:',
+      colSellOutFullPrice: 'Full-Price Sell-Out %',
       clusterChartTitle: 'Colors Sorted & Grouped by Chromatic Cluster',
       clusterChartDesc:
         'All collection color codes sorted and grouped by color family; every bar uses its chromatic cluster color (Black, Blue, Grey, Camel, Brown, Green, Red/Plum, Yellow, Gold/Metals).',
@@ -977,6 +1049,40 @@ export const PM_COPY = {
       consolidatedLabel: 'Consolidated FW27 Order',
       netAvgName: 'Multi-Store Network Avg',
     },
+    reconciliation: {
+      title: 'Totals Integrity Check · Attached Files vs. Exported Report',
+      identicalBadge: 'IDENTICAL · 0 VARIANCE',
+      scopeIdenticalBadge: 'SCOPE IDENTICAL · MARKET FILTER ACTIVE',
+      mismatchBadge: 'DISCREPANCY DETECTED',
+      attachedLabel: (n: number) => `Attached files (${n})`,
+      reportBLabel: 'Report B (Top/Bottom)',
+      reportALabel: 'Report A (Size Curve + Acc.)',
+      reportCLabel: 'Report C (Color Matrix)',
+      accessoriesNote: (u: string, val: string) =>
+        `incl. ${u} pcs (${val}) one-size/accessories`,
+      marketWarning: (allU: string, allVal: string, scopeU: string, scopeVal: string) =>
+        `Market/Country filter active: attached files total ${allU} pcs (${allVal}), active scope is ${scopeU} pcs (${scopeVal}). Switch to "All markets" to export 100% of attached files.`,
+      declaredWarning: (files: string[]) =>
+        `Notice: file internal Total row differs from item rows in: ${files.join(', ')}.`,
+      showDetails: 'Per-file breakdown',
+      hideDetails: 'Hide details',
+      colFile: 'Attached File',
+      colRows: 'Rows',
+      colUnits: 'Units',
+      colValue: 'Amount (€)',
+      colDeclared: 'File Declared Total',
+      colStatus: 'Status',
+      declaredOk: 'Matched',
+      declaredMismatch: 'Internal variance',
+      declaredNa: 'Not present',
+      totalRow: 'TOTAL ATTACHED FILES',
+      exportSuccessToast: (file: string, units: string, val: string) =>
+        `Report "${file}" exported (${units} pcs · ${val}) — Totals IDENTICAL to attached files.`,
+      exportScopeToast: (file: string, units: string, val: string, attUnits: string, attVal: string) =>
+        `Report "${file}" exported (${units} pcs · ${val}). Full attached files: ${attUnits} pcs · ${attVal}.`,
+      exportMismatchToast: (file: string, units: string, val: string) =>
+        `Report "${file}" exported (${units} pcs · ${val}) — Variance detected vs. attached files.`,
+    },
     printTitle: (m: string) => `Print Executive Summary (${m})`,
     printSummary: (
       band: string,
@@ -1016,6 +1122,10 @@ export const PM_COPY = {
     printGeneratingToast: 'Экспорт активного раздела в PDF…',
     printErrorToast: 'Не удалось экспортировать активный раздел.',
     exportPdfBtn: 'Экспорт PDF',
+    exportRevisedExcelBtn: 'Новый заказ (.xlsx)',
+    excelGeneratingToast: 'Формирование файла пересмотренного заказа (.xlsx)…',
+    excelSuccessToast: (file: string) => `Файл «${file}» экспортирован (Ordine + Simulazione).`,
+    excelErrorToast: 'Не удалось экспортировать пересмотренный заказ (.xlsx).',
     printBtn: 'Печать',
     backBtn: 'Вернуться к коллекции',
     sellOutActiveTitle: 'Активен реальный бенчмарк Sell-Out',
@@ -1037,8 +1147,11 @@ export const PM_COPY = {
       size: 'Размер',
       purchased: 'Закуплено',
       sold: 'Продано',
+      soldFullPrice: 'По полной цене (опц.)',
       stock: 'Остаток',
     },
+    mapperFullPriceHint:
+      'Если колонка «По полной цене» не выбрана, система автоматически использует «Продано».',
     kpiBudgetTitle: 'Бюджет FW27 в анализе',
     kpiUnitsSkusModels: (units: string, skus: number, models: number) =>
       `${units} шт · ${skus} SKU · ${models} моделей`,
@@ -1074,11 +1187,15 @@ export const PM_COPY = {
       kpiRebalanceTitle: 'Рекомендуемый баланс',
       kpiUnitsRatioSub: (uRatio: string, vRatio: string) =>
         `По штукам: ${uRatio} · По бюджету: ${vRatio}`,
-      chartTitle: 'Структура коллекции vs. заказа по Macro Analisi (% SKU)',
+      chartTitle: 'Заказ vs. Продажи по полной цене по Macro Analisi (%)',
       chartSub:
-        'Сравнение доли SKU текущего заказа с официальной архитектурой коллекции Luisa Spagnoli (340 SKU · Top/Bottom 1,57).',
+        'Сравнение доли SKU активного заказа (% SKU) с долей штук, проданных по полной цене из загруженного файла Sell-Out.',
       seriesOrderPct: 'Текущий заказ (% SKU)',
       seriesCatalogPct: 'Каталог коллекции (% SKU)',
+      seriesSellOutFullPricePct: 'Sell-Out по полной цене (%)',
+      sellOutMissingHint:
+        'Загрузите файл Sell-Out для отображения процента продаж по полной цене по Macro Analisi.',
+      colSellOutFullPrice: 'Sell-Out полн. цена %',
       rebalancePanelTitle: 'Калькулятор балансировки мерчандайзера',
       rebalancePanelSub: (target: string) =>
         `Автоматическая проверка по целевому коэффициенту ${target}`,
@@ -1091,7 +1208,7 @@ export const PM_COPY = {
       actionLabel: 'Рекомендация мерчандайзеру',
       macroTableTitle: 'Детализация по категориям Macro Analisi',
       macroTableSub:
-        'Распределение SKU, моделей, штук и оптового бюджета в сравнении с каталогом коллекции.',
+        'Распределение SKU, моделей, штук, бюджета и Sell-Out по полной цене по категориям.',
       colMacro: 'Macro Analisi',
       colOrderSkus: 'SKU заказа',
       colOrderSkuPct: '% SKU заказа',
@@ -1204,6 +1321,14 @@ export const PM_COPY = {
         'Разбивка Standard vs. Fashion по 8 текстильным блокам (Блок 9 исключён)',
       stackedSubCodes: 'Сравнение бюджета Standard vs. Fashion по категориям',
       stackedEmpty: 'Нет данных по текстильным цветам для отображения.',
+      sellOutBlockTitle: 'Продано по полной цене по макро-блокам (%)',
+      sellOutBlockSub:
+        'Доля проданных по полной цене штук от закупленных по каждому макро-цвету (напр. 5 из 10 = 50,0%).',
+      sellOutBlockEmpty:
+        'Загрузите файл Sell-Out для отображения процента продаж по полной цене по макро-цветам.',
+      sellOutSoldLabel: 'Продано по полной цене:',
+      sellOutPurchasedLabel: 'Закуплено:',
+      colSellOutFullPrice: 'Sell-Out полн. цена %',
       clusterChartTitle: 'Столбчатая диаграмма цветов по цветовым кластерам',
       clusterChartDesc:
         'Все цвета коллекции сгруппированы и упорядочены по цветовым кластерам; цвет столбца соответствует группе (Чёрный, Синий, Серый, Кэмел, Коричневый, Зелёный, Бордо/Красный, Жёлтый, Металлы).',
@@ -1402,6 +1527,40 @@ export const PM_COPY = {
       aggregatedSuffix: 'агрег.',
       consolidatedLabel: 'Консолидированный заказ FW27',
       netAvgName: 'Среднее по сети магазинов',
+    },
+    reconciliation: {
+      title: 'Сверка итогов · Приложенные файлы vs. выгружаемый отчёт',
+      identicalBadge: 'ИДЕНТИЧНО · 0 РАСХОЖДЕНИЙ',
+      scopeIdenticalBadge: 'ПЕРИМЕТР ИДЕНТИЧЕН · ФИЛЬТР РЫНКА',
+      mismatchBadge: 'ОБНАРУЖЕНО РАСХОЖДЕНИЕ',
+      attachedLabel: (n: number) => `Файлы (${n})`,
+      reportBLabel: 'Отчёт B (Top/Bottom)',
+      reportALabel: 'Отчёт A (Размеры + Акс.)',
+      reportCLabel: 'Отчёт C (Цвета)',
+      accessoriesNote: (u: string, val: string) =>
+        `вкл. ${u} шт (${val}) аксессуары/ед.р.`,
+      marketWarning: (allU: string, allVal: string, scopeU: string, scopeVal: string) =>
+        `Активен фильтр рынка: в файлах ${allU} шт (${allVal}), в текущем срезе ${scopeU} шт (${scopeVal}). Выберите «All markets» для выгрузки 100% заказа.`,
+      declaredWarning: (files: string[]) =>
+        `Внимание: строка Total в файле отличается от суммы позиций в: ${files.join(', ')}.`,
+      showDetails: 'Детали по файлам',
+      hideDetails: 'Скрыть детали',
+      colFile: 'Приложенный файл',
+      colRows: 'Строк',
+      colUnits: 'Шт.',
+      colValue: 'Сумма (€)',
+      colDeclared: 'Итого в файле',
+      colStatus: 'Статус',
+      declaredOk: 'Совпадает',
+      declaredMismatch: 'Внутр. расхождение',
+      declaredNa: 'Не указано',
+      totalRow: 'ИТОГО ПО ФАЙЛАМ',
+      exportSuccessToast: (file: string, units: string, val: string) =>
+        `Отчёт «${file}» выгружен (${units} шт · ${val}) — Итоги ИДЕНТИЧНЫ приложенным файлам.`,
+      exportScopeToast: (file: string, units: string, val: string, attUnits: string, attVal: string) =>
+        `Отчёт «${file}» выгружен (${units} шт · ${val}). Всего в файлах: ${attUnits} шт · ${attVal}.`,
+      exportMismatchToast: (file: string, units: string, val: string) =>
+        `Отчёт «${file}» выгружен (${units} шт · ${val}) — Выявлено расхождение с приложенными файлами.`,
     },
     printTitle: (m: string) => `Сводный отчёт для печати (${m})`,
     printSummary: (

@@ -3574,7 +3574,7 @@ function inferFromKeywords(textRaw: string, isAccessory?: boolean): {
     if (/\b(trench)/.test(text)) {
       return {macroAnalisi: "OUTERWEAR", sottogruppo: "Trench"};
     }
-    if (/\b(cappott|overcoat|coat|coats|outerwear|parka|piumin|caban|soprabit|peacoat|montone|shearling)/.test(text)) {
+    if (/\b(capispall|cappott|overcoat|coat|coats|outerwear|parka|piumin|caban|soprabit|peacoat|montone|shearling)/.test(text)) {
       return {macroAnalisi: "OUTERWEAR", sottogruppo: "Cappotti"};
     }
     if (/\b(giacc|blazer|jacket|jackets|tailleur|bolero|spolverin)/.test(text)) {

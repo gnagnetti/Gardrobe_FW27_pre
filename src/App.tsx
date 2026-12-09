@@ -379,8 +379,11 @@ export default function App() {
     );
   }
 
-  async function handleOrderXlsBatchImport(files: File[]) {
-    const merged = await parseOrderXlsBatch(files);
+  async function handleOrderXlsBatchImport(
+    files: File[],
+    options?: {customerName?: string; overrideCustomerName?: boolean},
+  ) {
+    const merged = await parseOrderXlsBatch(files, options);
     setIsSampleMode(false);
     setSelectedGarderobeGr(null);
     setActiveTable(null);
@@ -438,66 +441,116 @@ export default function App() {
   const primaryReports: Array<{label: string; build: () => ReportTableData}> = [
     {
       label: 'Top by Category',
-      build: () => ({
-        title: 'Top by Category',
-        columns: ['Category', 'Units', 'Value'],
-        rows: getCategoryStats(filteredOrders).map((cat) => ({
-          id: `cat-${cat.name}`,
-          image: getOrderPhoto(
-            filteredOrders.filter(
-              (r) => `${r.category} · ${r.subcategory}` === cat.name,
-            ),
-          ),
-          cells: [cat.name, cat.units, formatEuro(cat.value)],
-        })),
-      }),
+      build: () => {
+        const cats = getCategoryStats(filteredOrders);
+        return {
+          title: 'Top by Category',
+          columns: ['Category', 'Units', 'Value'],
+          rows: [
+            ...cats.map((cat) => ({
+              id: `cat-${cat.name}`,
+              image: getOrderPhoto(
+                filteredOrders.filter(
+                  (r) => `${r.category} · ${r.subcategory}` === cat.name,
+                ),
+              ),
+              cells: [cat.name, cat.units, formatEuro(cat.value)],
+            })),
+            {
+              id: 'cat-total',
+              image: '',
+              variant: 'total' as const,
+              cells: [
+                `TOTAL (${cats.length})`,
+                cats.reduce((s, c) => s + c.units, 0),
+                formatEuro(cats.reduce((s, c) => s + c.value, 0)),
+              ],
+            },
+          ],
+        };
+      },
     },
     {
       label: 'Top Purchased Looks',
-      build: () => ({
-        title: 'Top Purchased Looks',
-        columns: ['Look', 'Garderobe', 'Completeness', 'Units', 'Value'],
-        rows: [...analysis.looks]
+      build: () => {
+        const topLooks = [...analysis.looks]
           .sort((a, b) => b.units - a.units)
-          .slice(0, 50)
-          .map((look) => ({
-            id: `look-${look.look}`,
-            image: getLookPhoto(look),
-            cells: [
-              `Look ${look.look}`,
-              `GR ${look.gr}`,
-              `${look.completeness.toFixed(0)}%`,
-              look.units,
-              formatEuro(look.value),
-            ],
-          })),
-      }),
+          .slice(0, 50);
+        return {
+          title: 'Top Purchased Looks',
+          columns: ['Look', 'Garderobe', 'Completeness', 'Units', 'Value'],
+          rows: [
+            ...topLooks.map((look) => ({
+              id: `look-${look.look}`,
+              image: getLookPhoto(look),
+              cells: [
+                `Look ${look.look}`,
+                `GR ${look.gr}`,
+                `${look.completeness.toFixed(0)}%`,
+                look.units,
+                formatEuro(look.value),
+              ],
+            })),
+            {
+              id: 'look-total',
+              image: '',
+              variant: 'total' as const,
+              cells: [
+                `TOTAL COLLECTION (${analysis.looks.length})`,
+                `${analysis.garderobes.length} GR`,
+                `${analysis.overallCompleteness.toFixed(1)}%`,
+                analysis.looks.reduce((s, l) => s + l.units, 0),
+                formatEuro(analysis.looks.reduce((s, l) => s + l.value, 0)),
+              ],
+            },
+          ],
+        };
+      },
     },
     {
       label: 'Top Garderobes by Quantity',
-      build: () => ({
-        title: 'Top Garderobes by Quantity',
-        columns: [
-          'Garderobe',
-          'Complete looks',
-          'Completeness',
-          'Units',
-          'Value',
-        ],
-        rows: [...analysis.garderobes]
-          .sort((a, b) => b.units - a.units)
-          .map((gr) => ({
-            id: `gr-${gr.gr}`,
-            image: getGarderobePhoto(gr),
-            cells: [
-              `GR ${gr.gr}`,
-              `${gr.completeLooks}/${gr.looks.length}`,
-              `${gr.completeness.toFixed(1)}%`,
-              gr.units,
-              formatEuro(gr.value),
-            ],
-          })),
-      }),
+      build: () => {
+        const sortedGr = [...analysis.garderobes].sort((a, b) => b.units - a.units);
+        const totalGrLooks = sortedGr.reduce((s, g) => s + g.looks.length, 0);
+        const totalGrComplete = sortedGr.reduce((s, g) => s + g.completeLooks, 0);
+        const overallComp =
+          totalGrLooks > 0 ? (totalGrComplete / totalGrLooks) * 100 : 0;
+        return {
+          title: 'Top Garderobes by Quantity',
+          columns: [
+            'Garderobe',
+            'Complete looks',
+            'Completeness',
+            'Units',
+            'Value',
+          ],
+          rows: [
+            ...sortedGr.map((gr) => ({
+              id: `gr-${gr.gr}`,
+              image: getGarderobePhoto(gr),
+              cells: [
+                `GR ${gr.gr}`,
+                `${gr.completeLooks}/${gr.looks.length}`,
+                `${gr.completeness.toFixed(1)}%`,
+                gr.units,
+                formatEuro(gr.value),
+              ],
+            })),
+            {
+              id: 'gr-total',
+              image: '',
+              variant: 'total' as const,
+              cells: [
+                `TOTAL (${sortedGr.length} GR)`,
+                `${totalGrComplete}/${totalGrLooks}`,
+                `${overallComp.toFixed(1)}%`,
+                sortedGr.reduce((s, g) => s + g.units, 0),
+                formatEuro(sortedGr.reduce((s, g) => s + g.value, 0)),
+              ],
+            },
+          ],
+        };
+      },
     },
     {
       label: 'By Country / Area',
@@ -508,23 +561,37 @@ export default function App() {
           arr.push(row);
           byCountry.set(row.country, arr);
         }
+        const countryRows = [...byCountry.entries()]
+          .map(([name, rows]) => ({
+            id: `country-${name}`,
+            image: getOrderPhoto(rows),
+            units: rows.reduce((s, r) => s + r.units, 0),
+            cells: [
+              name,
+              new Set(rows.map((r) => r.retailer)).size,
+              rows.reduce((s, r) => s + r.units, 0),
+              formatEuro(rows.reduce((s, r) => s + r.value, 0)),
+            ],
+          }))
+          .sort((a, b) => b.units - a.units)
+          .map(({id, image, cells}) => ({id, image, cells}));
         return {
           title: 'By Country / Area',
           columns: ['Country', 'Retailers', 'Units', 'Value'],
-          rows: [...byCountry.entries()]
-            .map(([name, rows]) => ({
-              id: `country-${name}`,
-              image: getOrderPhoto(rows),
-              units: rows.reduce((s, r) => s + r.units, 0),
+          rows: [
+            ...countryRows,
+            {
+              id: 'country-total',
+              image: '',
+              variant: 'total' as const,
               cells: [
-                name,
-                new Set(rows.map((r) => r.retailer)).size,
-                rows.reduce((s, r) => s + r.units, 0),
-                formatEuro(rows.reduce((s, r) => s + r.value, 0)),
+                `TOTAL (${countryRows.length})`,
+                new Set(filteredOrders.map((r) => r.retailer)).size,
+                filteredOrders.reduce((s, r) => s + r.units, 0),
+                formatEuro(filteredOrders.reduce((s, r) => s + r.value, 0)),
               ],
-            }))
-            .sort((a, b) => b.units - a.units)
-            .map(({id, image, cells}) => ({id, image, cells})),
+            },
+          ],
         };
       },
     },
@@ -677,6 +744,18 @@ export default function App() {
                     })),
                   ]
                 : []),
+              {
+                id: 'bw-pcs-total',
+                image: '',
+                variant: 'total' as const,
+                cells: [
+                  'TOTAL',
+                  `${analysis.looks.length} looks`,
+                  `${analysis.garderobes.length} GR`,
+                  analysis.looks.reduce((s, l) => s + l.units, 0),
+                  formatEuro(analysis.looks.reduce((s, l) => s + l.value, 0)),
+                ],
+              },
             ],
           };
         },
@@ -724,6 +803,18 @@ export default function App() {
                     })),
                   ]
                 : []),
+              {
+                id: 'bw-val-total',
+                image: '',
+                variant: 'total' as const,
+                cells: [
+                  'TOTAL',
+                  `${analysis.looks.length} looks`,
+                  `${analysis.garderobes.length} GR`,
+                  formatEuro(analysis.looks.reduce((s, l) => s + l.value, 0)),
+                  analysis.looks.reduce((s, l) => s + l.units, 0),
+                ],
+              },
             ],
           };
         },
@@ -930,13 +1021,23 @@ export default function App() {
               size="sm"
               onClick={() => {
                 toast.info('Generating PDF with images…');
-                exportSummaryPdf(analysis, {
-                  title: 'Collection Summary',
-                  subtitle: `Market: ${marketLabel}`,
-                }).catch((err) => {
-                  console.error(err);
-                  toast.error('Could not generate Summary PDF.');
-                });
+                exportSummaryPdf(
+                  analysis,
+                  {
+                    title: 'Collection Summary',
+                    subtitle: `Market: ${marketLabel}`,
+                  },
+                  orderStats,
+                )
+                  .then((res) => {
+                    toast.success(
+                      `${res.filename} — ${res.scopeUnits.toLocaleString('it-IT')} pcs · ${formatEuro(res.scopeValue)}${res.identical ? ' (IDENTICAL to attached files)' : ` (Attached files: ${res.attachedUnits.toLocaleString('it-IT')} pcs · ${formatEuro(res.attachedValue)})`}.`,
+                    );
+                  })
+                  .catch((err) => {
+                    console.error(err);
+                    toast.error('Could not generate Summary PDF.');
+                  });
               }}
             >
               Summary PDF
@@ -952,10 +1053,17 @@ export default function App() {
                   filteredOrders,
                   'garderobe-analysis.xlsx',
                   refRows,
-                ).catch((err) => {
-                  console.error(err);
-                  toast.error('Could not generate Excel workbook.');
-                });
+                  orderStats,
+                )
+                  .then((res) => {
+                    toast.success(
+                      `${res.filename} — ${res.orderUnits.toLocaleString('it-IT')} pcs · ${formatEuro(res.orderValue)}${res.identical ? ' (IDENTICAL to attached files)' : ` (Attached files: ${res.attachedUnits.toLocaleString('it-IT')} pcs · ${formatEuro(res.attachedValue)})`}.`,
+                    );
+                  })
+                  .catch((err) => {
+                    console.error(err);
+                    toast.error('Could not generate Excel workbook.');
+                  });
               }}
             >
               Full Excel
@@ -1200,6 +1308,8 @@ export default function App() {
         open={pmOpen}
         onOpenChange={setPmOpen}
         orders={filteredOrders}
+        allOrders={orders}
+        orderStats={orderStats}
         refRows={refRows}
         analysis={analysis}
         marketLabel={marketLabel}

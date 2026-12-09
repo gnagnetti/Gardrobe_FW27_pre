@@ -7,6 +7,7 @@ import type {
   RefRow,
   SellOutColumnMap,
   SellOutParsedDataset,
+  SourceOrderFileStat,
 } from '../types/garderobe';
 import {expandScientificNotation, resolveTruthItemPhoto} from './defaultItemPhotos';
 import {DEFAULT_LOOK_PHOTOS} from './defaultLookPhotos';
@@ -230,6 +231,12 @@ export function sanitizeImageUrl(v: unknown): string {
 
 export const formatEuro = (v: number): string =>
   `€ ${Math.round(v).toLocaleString('it-IT')}`;
+
+export const formatEuroExact = (v: number): string =>
+  `€ ${v.toLocaleString('it-IT', {
+    minimumFractionDigits: Math.abs(v - Math.round(v)) > 0.004 ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
 
 export function normalizeLookId(v: unknown): string {
   const s = cleanStr(v).replace(/^look\s*/i, '').trim();
@@ -503,6 +510,39 @@ function normalizeHeaderLabel(h: string): string {
   return h.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+function stripHeaderDecorations(h: string): string {
+  return h
+    .replace(/^[∑Σ•·\s]+/g, '')
+    .replace(
+      /(?:\s*[\(\[\-\/]?\s*(?:eur|usd|gbp|rub|chf|cad|aud|jpy|€|\$|£|₽)\s*[\)\]]?)+$/gi,
+      '',
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function headerMatchesCandidate(header: string, candidate: string): boolean {
+  const norm = normalizeHeaderLabel(header);
+  const stripped = stripHeaderDecorations(header);
+  const target = candidate.toLowerCase();
+  if (!norm && !stripped) return false;
+  if (norm === target || stripped === target) return true;
+  if (
+    norm.startsWith(`${target} (`) ||
+    norm.startsWith(`${target}:`) ||
+    norm.startsWith(`${target} [`) ||
+    norm.startsWith(`${target} -`) ||
+    stripped.startsWith(`${target} (`) ||
+    stripped.startsWith(`${target}:`) ||
+    stripped.startsWith(`${target} [`) ||
+    stripped.startsWith(`${target} -`)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function findHeaderIndex(
   headers: string[],
   candidates: string[],
@@ -510,6 +550,7 @@ function findHeaderIndex(
 ): number {
   const excluded = new Set(excludeIndices);
   const lowered = headers.map(normalizeHeaderLabel);
+  const strippedList = headers.map(stripHeaderDecorations);
   for (const name of candidates) {
     const target = name.toLowerCase();
     const idx = lowered.findIndex((h, i) => !excluded.has(i) && h === target);
@@ -517,10 +558,12 @@ function findHeaderIndex(
   }
   for (const name of candidates) {
     const target = name.toLowerCase();
-    const idx = lowered.findIndex(
-      (h, i) =>
-        !excluded.has(i) &&
-        (h.startsWith(`${target} (`) || h.startsWith(`${target}:`)),
+    const idx = strippedList.findIndex((h, i) => !excluded.has(i) && h === target);
+    if (idx >= 0) return idx;
+  }
+  for (const name of candidates) {
+    const idx = headers.findIndex(
+      (h, i) => !excluded.has(i) && headerMatchesCandidate(h, name),
     );
     if (idx >= 0) return idx;
   }
@@ -581,6 +624,174 @@ export function parseNumericValue(raw: unknown): number {
   return negative ? -parsed : parsed;
 }
 
+const sheetFormulaCache = new WeakMap<XLSX.WorkSheet, Map<string, number>>();
+
+function evaluateSimpleFormulaExpression(
+  expr: string,
+  sheet: XLSX.WorkSheet,
+  visited: Set<string>,
+): number {
+  const clean = expr.trim().replace(/^=/, '').trim();
+  if (!clean) return 0;
+
+  const evalCellAddr = (refToken: string): number => {
+    const decoded = XLSX.utils.decode_cell(refToken.replace(/\$/g, '').toUpperCase());
+    return evaluateSheetCellNumber(sheet, decoded.r, decoded.c, visited);
+  };
+
+  // Expand SUM(...) and ROUND(..., digits) tokens recursively inside arithmetic expressions
+  const expanded = clean
+    .replace(/\bSUM\s*\(([^()]+)\)/gi, (_m, argsStr: string) => {
+      let total = 0;
+      for (const part of argsStr.split(',')) {
+        const token = part.trim();
+        const rangeMatch = token.match(/^(\$?[A-Z]{1,3}\$?\d+):(\$?[A-Z]{1,3}\$?\d+)$/i);
+        if (rangeMatch) {
+          const s = XLSX.utils.decode_cell(rangeMatch[1].replace(/\$/g, '').toUpperCase());
+          const e = XLSX.utils.decode_cell(rangeMatch[2].replace(/\$/g, '').toUpperCase());
+          const rStart = Math.min(s.r, e.r);
+          const rEnd = Math.max(s.r, e.r);
+          const cStart = Math.min(s.c, e.c);
+          const cEnd = Math.max(s.c, e.c);
+          for (let rr = rStart; rr <= rEnd; rr++) {
+            for (let cc = cStart; cc <= cEnd; cc++) {
+              total += evaluateSheetCellNumber(sheet, rr, cc, visited);
+            }
+          }
+        } else if (/^\$?[A-Z]{1,3}\$?\d+$/i.test(token)) {
+          total += evalCellAddr(token);
+        } else {
+          total += evaluateSimpleFormulaExpression(token, sheet, visited);
+        }
+      }
+      return String(total);
+    })
+    .replace(/\bROUND\s*\(([^(),]+),\s*(\d+)\s*\)/gi, (_m, inner: string, digitsStr: string) => {
+      const val = evaluateSimpleFormulaExpression(inner, sheet, visited);
+      const factor = 10 ** Math.min(6, Number(digitsStr) || 0);
+      return String(Math.round(val * factor) / factor);
+    });
+
+  // Tokenize numbers, cell refs, operators + - * / ( )
+  const tokens: Array<{type: 'num' | 'op' | 'paren'; val: string}> = [];
+  let idx = 0;
+  while (idx < expanded.length) {
+    const ch = expanded[idx];
+    if (/\s/.test(ch)) {
+      idx++;
+      continue;
+    }
+    if (ch === '(' || ch === ')') {
+      tokens.push({type: 'paren', val: ch});
+      idx++;
+      continue;
+    }
+    if (ch === '+' || ch === '-' || ch === '*' || ch === '/') {
+      tokens.push({type: 'op', val: ch});
+      idx++;
+      continue;
+    }
+    const rest = expanded.slice(idx);
+    const refMatch = rest.match(/^\$?[A-Z]{1,3}\$?\d+/i);
+    if (refMatch) {
+      tokens.push({type: 'num', val: String(evalCellAddr(refMatch[0]))});
+      idx += refMatch[0].length;
+      continue;
+    }
+    const numMatch = rest.match(/^\d+(?:\.\d+)?/);
+    if (numMatch) {
+      tokens.push({type: 'num', val: numMatch[0]});
+      idx += numMatch[0].length;
+      continue;
+    }
+    return 0;
+  }
+
+  let pos = 0;
+  const parseExpr = (): number => {
+    let left = parseTerm();
+    while (pos < tokens.length && tokens[pos].type === 'op' && (tokens[pos].val === '+' || tokens[pos].val === '-')) {
+      const op = tokens[pos++].val;
+      const right = parseTerm();
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  };
+  const parseTerm = (): number => {
+    let left = parseFactor();
+    while (pos < tokens.length && tokens[pos].type === 'op' && (tokens[pos].val === '*' || tokens[pos].val === '/')) {
+      const op = tokens[pos++].val;
+      const right = parseFactor();
+      left = op === '*' ? left * right : right !== 0 ? left / right : 0;
+    }
+    return left;
+  };
+  const parseFactor = (): number => {
+    const tok = tokens[pos];
+    if (!tok) return 0;
+    if (tok.type === 'op' && (tok.val === '-' || tok.val === '+')) {
+      pos++;
+      const inner = parseFactor();
+      return tok.val === '-' ? -inner : inner;
+    }
+    if (tok.type === 'paren' && tok.val === '(') {
+      pos++;
+      const inner = parseExpr();
+      if (tokens[pos]?.val === ')') pos++;
+      return inner;
+    }
+    if (tok.type === 'num') {
+      pos++;
+      const n = Number(tok.val);
+      return Number.isFinite(n) ? n : 0;
+    }
+    return 0;
+  };
+
+  const out = parseExpr();
+  return Number.isFinite(out) ? out : 0;
+}
+
+function evaluateSheetCellNumber(
+  sheet: XLSX.WorkSheet,
+  rowIdx: number,
+  colIdx: number,
+  visited: Set<string> = new Set(),
+): number {
+  const addr = XLSX.utils.encode_cell({r: rowIdx, c: colIdx});
+  let cache = sheetFormulaCache.get(sheet);
+  if (!cache) {
+    cache = new Map<string, number>();
+    sheetFormulaCache.set(sheet, cache);
+  }
+  const cached = cache.get(addr);
+  if (cached !== undefined) return cached;
+
+  const cell = sheet[addr] as XLSX.CellObject | undefined;
+  if (!cell) return 0;
+  if (cell.t === 'z' && typeof cell.f === 'string' && cell.f.trim() && !visited.has(addr)) {
+    visited.add(addr);
+    const val = evaluateSimpleFormulaExpression(cell.f, sheet, visited);
+    visited.delete(addr);
+    cache.set(addr, val);
+    return val;
+  }
+  if (cell.v !== undefined && cell.v !== null && String(cell.v).trim() !== '') {
+    return parseNumericValue(cell.v);
+  }
+  if (cell.w !== undefined && cell.w !== null && String(cell.w).trim() !== '') {
+    return parseNumericValue(cell.w);
+  }
+  if (typeof cell.f === 'string' && cell.f.trim() && !visited.has(addr)) {
+    visited.add(addr);
+    const val = evaluateSimpleFormulaExpression(cell.f, sheet, visited);
+    visited.delete(addr);
+    cache.set(addr, val);
+    return val;
+  }
+  return 0;
+}
+
 function readCellRaw(
   sheet: XLSX.WorkSheet,
   rowIdx: number,
@@ -588,17 +799,55 @@ function readCellRaw(
   rowArr: unknown[],
 ): unknown {
   if (colIdx < 0) return null;
+  const addr = XLSX.utils.encode_cell({r: rowIdx, c: colIdx});
+  const cell = sheet[addr] as XLSX.CellObject | undefined;
+  if (cell && cell.t === 'z' && typeof cell.f === 'string' && cell.f.trim()) {
+    return evaluateSheetCellNumber(sheet, rowIdx, colIdx);
+  }
   const val = rowArr[colIdx];
   if (val !== null && val !== undefined && String(val).trim() !== '') {
     return val;
   }
-  const addr = XLSX.utils.encode_cell({r: rowIdx, c: colIdx});
-  const cell = sheet[addr] as XLSX.CellObject | undefined;
   if (!cell) return val;
   if (cell.v !== undefined && cell.v !== null && String(cell.v).trim() !== '') {
     return cell.v;
   }
-  return cell.w ?? val;
+  if (cell.w !== undefined && cell.w !== null && String(cell.w).trim() !== '') {
+    return cell.w;
+  }
+  if (typeof cell.f === 'string' && cell.f.trim()) {
+    return evaluateSheetCellNumber(sheet, rowIdx, colIdx);
+  }
+  return val;
+}
+
+function readCellDiscountFraction(
+  rawVal: unknown,
+  sheet?: XLSX.WorkSheet,
+  absRowIdx = -1,
+  colIdx = -1,
+): number {
+  if (rawVal === null || rawVal === undefined) return 0;
+  let isPercentFormatted = typeof rawVal === 'string' && rawVal.includes('%');
+  if (!isPercentFormatted && sheet && absRowIdx >= 0 && colIdx >= 0) {
+    const addr = XLSX.utils.encode_cell({r: absRowIdx, c: colIdx});
+    const cell = sheet[addr] as XLSX.CellObject | undefined;
+    if (
+      cell &&
+      ((typeof cell.w === 'string' && cell.w.includes('%')) ||
+        (typeof cell.z === 'string' && cell.z.includes('%')))
+    ) {
+      isPercentFormatted = true;
+    }
+  }
+  const num = Math.abs(parseNumericValue(rawVal));
+  if (num <= 0) return 0;
+  if (isPercentFormatted) {
+    return num <= 1 && typeof rawVal === 'number' ? num : num <= 100 ? num / 100 : 0;
+  }
+  if (num < 1) return num;
+  if (num <= 90) return num / 100;
+  return 0;
 }
 
 function extractUrlFromCell(
@@ -761,12 +1010,20 @@ const ORDER_HEADER_KEYS = new Set([
   'style #',
   'style code',
   'style name',
+  'style',
   'units',
+  'total units',
   'qty',
   'quantity',
   'extended wholesale',
+  'ext. wholesale',
   'total wholesale',
+  'wholesale',
+  'unit wholesale',
+  'line total',
+  'total',
   'color code',
+  'color name',
   'modello',
   'quantità',
 ]);
@@ -774,13 +1031,18 @@ const ORDER_HEADER_KEYS = new Set([
 function countOrderHeaderMatches(row: unknown[]): number {
   let matches = 0;
   for (const cell of row) {
-    const label = normalizeHeaderLabel(String(cell ?? ''));
-    if (!label) continue;
+    const raw = String(cell ?? '');
+    const label = normalizeHeaderLabel(raw);
+    const stripped = stripHeaderDecorations(raw);
+    if (!label && !stripped) continue;
     for (const key of ORDER_HEADER_KEYS) {
       if (
         label === key ||
+        stripped === key ||
         label.startsWith(`${key} (`) ||
-        label.startsWith(`${key}:`)
+        label.startsWith(`${key}:`) ||
+        stripped.startsWith(`${key} (`) ||
+        stripped.startsWith(`${key}:`)
       ) {
         matches++;
         break;
@@ -800,7 +1062,7 @@ function findOrderHeaderRowIndex(rawRows: unknown[][]): number {
   return singleMatchIdx >= 0 ? singleMatchIdx : 0;
 }
 
-function extractRetailerFromFileName(fileName?: string): string {
+export function extractRetailerFromFileName(fileName?: string): string {
   if (!fileName) return '';
   const base = fileName.replace(/\.[^.]+$/, '');
   const joorMatch = base.match(/Luisa[-_\s]Spagnoli[-_\s](.+)$/i);
@@ -884,7 +1146,7 @@ const CUSTOMER_DETAILS_SECTION_RE =
   /^(?:customer\s*details?|client\s*details?|buyer\s*details?|dettagli\s*client[ei])$/i;
 
 const KNOWN_META_FIELD_LABEL_RE =
-  /^(?:customer(?:\s+(?:details?|name|code|id|number|po))?|client(?:\s+(?:details?|name|code|id))?|buyer(?:\s+(?:details?|name))?|retailer(?:\s+name)?|company(?:\s+name)?|account(?:\s+(?:name|code|id))?|cliente|nome(?:\s+cliente)?|name|ragione\s+sociale|country|ship\s*country|shipping\s*country|billing\s*country|market|paese|nazione|area|address|city|state|zip|postal(?:\s*code)?|email|e-mail|phone|tel|telephone|fax|vat|p\.?\s*iva|tax\s*id|currency|valuta|start\s*ship|complete\s*ship|linesheet|season(?:\s*year)?|event|order(?:\s*(?:id|number|#))?|po(?:\s*(?:number|#))?|notes?|comments?)$/i;
+  /^(?:customer(?:\s+(?:details?|name|code|id|number|po))?|client(?:\s+(?:details?|name|code|id))?|buyer(?:\s+(?:details?|name))?|retailer(?:\s+name)?|company(?:\s+name)?|account(?:\s+(?:name|code|id))?|cliente|nome(?:\s+cliente)?|name|ragione\s+sociale|shipping(?:\s+(?:address|info|details?|method|name))?|billing(?:\s+(?:address|info|details?|name))?|ship\s*to|bill\s*to|billing\s*&\s*shipping|shipping\s*&\s*billing|general(?:\s+info)?|summary|order\s+summary|order\s+details?|totals?|subtotal|country|ship\s*country|shipping\s*country|billing\s*country|market|paese|nazione|area|address|city|state|zip|postal(?:\s*code)?|email|e-mail|phone|tel|telephone|fax|vat|p\.?\s*iva|tax\s*id|currency|valuta|start\s*ship|complete\s*ship|linesheet|season(?:\s*year)?|event|order(?:\s*(?:id|number|#))?|po(?:\s*(?:number|#))?|notes?|comments?|style\s+(?:image|name|number|code|#)|color(?:\s+(?:code|name|#))?|units|quantity|wholesale|retail)$/i;
 
 function isCustomerSectionHeading(label: string): boolean {
   return CUSTOMER_DETAILS_SECTION_RE.test(label);
@@ -893,8 +1155,125 @@ function isCustomerSectionHeading(label: string): boolean {
 function isUsableCustomerValue(raw: string): boolean {
   const s = raw.replace(/\s+/g, ' ').trim();
   if (!s || NON_CUSTOMER_VALUE_RE.test(s)) return false;
-  if (KNOWN_META_FIELD_LABEL_RE.test(s.replace(/:$/, ''))) return false;
+  if (KNOWN_META_FIELD_LABEL_RE.test(s.replace(/:$/, '').trim())) return false;
   return true;
+}
+
+function sanitizeCustomerCandidate(raw: string): string {
+  let s = raw.replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  const inlineColon = s.match(/^([^:]{2,40}):\s*(.+)$/);
+  if (inlineColon) {
+    const lbl = normalizeHeaderLabel(inlineColon[1]);
+    if (
+      CUSTOMER_NAME_LABELS_TIER1.has(lbl) ||
+      CUSTOMER_NAME_LABELS_SECONDARY.has(lbl) ||
+      CUSTOMER_NAME_LABELS_TIER2.has(lbl)
+    ) {
+      s = inlineColon[2].replace(/\s+/g, ' ').trim();
+    } else if (KNOWN_META_FIELD_LABEL_RE.test(lbl)) {
+      return '';
+    }
+  }
+  if (/^\d+(?:[.,]\d+)?$/.test(s)) return '';
+  if (/@/.test(s)) return '';
+  if (/^\+?\d[\d\s\-().]{4,}$/.test(s)) return '';
+  return isUsableCustomerValue(s) ? s : '';
+}
+
+function readSheetCellText(
+  sheet: XLSX.WorkSheet,
+  r: number,
+  c: number,
+): string {
+  const addr = XLSX.utils.encode_cell({r, c});
+  const cell = sheet[addr] as XLSX.CellObject | undefined;
+  if (!cell) return '';
+  return cleanStr(cell.w ?? cell.v);
+}
+
+function readSheetCellWithMerge(
+  sheet: XLSX.WorkSheet,
+  r: number,
+  c: number,
+): {text: string; merge?: XLSX.Range} {
+  let text = readSheetCellText(sheet, r, c);
+  let foundMerge: XLSX.Range | undefined;
+  if (Array.isArray(sheet['!merges'])) {
+    for (const merge of sheet['!merges']) {
+      if (r >= merge.s.r && r <= merge.e.r && c >= merge.s.c && c <= merge.e.c) {
+        foundMerge = merge;
+        if (!text) {
+          text = readSheetCellText(sheet, merge.s.r, merge.s.c);
+        }
+        break;
+      }
+    }
+  }
+  return {text, merge: foundMerge};
+}
+
+function extractValueBelowCustomerDetailsInSheet(
+  sheet: XLSX.WorkSheet,
+  options?: {
+    minRow?: number;
+    maxRowExclusive?: number;
+    skipRow?: number;
+  },
+): string {
+  if (!sheet['!ref']) return '';
+  const range = XLSX.utils.decode_range(sheet['!ref']);
+  const minR = Math.max(range.s.r, options?.minRow ?? range.s.r);
+  const maxR = Math.min(
+    range.e.r,
+    options?.maxRowExclusive !== undefined
+      ? options.maxRowExclusive - 1
+      : range.e.r,
+  );
+  const maxC = Math.min(range.e.c, range.s.c + 50);
+
+  for (let r = minR; r <= maxR; r++) {
+    if (options?.skipRow !== undefined && r === options.skipRow) continue;
+    for (let c = range.s.c; c <= maxC; c++) {
+      const {text, merge} = readSheetCellWithMerge(sheet, r, c);
+      if (!text) continue;
+      if (merge && (merge.s.r !== r || merge.s.c !== c)) continue;
+
+      const normalized = normalizeHeaderLabel(text).replace(/:$/, '');
+      if (!normalized || !isCustomerSectionHeading(normalized)) continue;
+
+      const belowRow = merge ? merge.e.r + 1 : r + 1;
+      if (
+        options?.maxRowExclusive !== undefined &&
+        belowRow >= options.maxRowExclusive
+      ) {
+        continue;
+      }
+      if (options?.skipRow !== undefined && belowRow === options.skipRow) {
+        continue;
+      }
+
+      const directBelow = readSheetCellWithMerge(sheet, belowRow, c);
+      const directCandidate = sanitizeCustomerCandidate(directBelow.text);
+      if (directCandidate) return directCandidate;
+
+      if (merge && merge.e.c > merge.s.c) {
+        for (let cc = merge.s.c; cc <= merge.e.c; cc++) {
+          if (cc === c) continue;
+          const spanBelow = readSheetCellWithMerge(sheet, belowRow, cc);
+          const spanCandidate = sanitizeCustomerCandidate(spanBelow.text);
+          if (spanCandidate) return spanCandidate;
+        }
+      }
+    }
+  }
+  return '';
+}
+
+function readWorkbookCellD8(sheet: XLSX.WorkSheet): string {
+  // Excel cell D8 = 0-based row 7, col 3
+  const {text} = readSheetCellWithMerge(sheet, 7, 3);
+  return sanitizeCustomerCandidate(text);
 }
 
 export function extractCustomerDetailsFromRows(
@@ -902,6 +1281,7 @@ export function extractCustomerDetailsFromRows(
   maxScanRows = rawRows.length,
   options?: {isCustomerDetailsSheet?: boolean},
 ): {retailer: string; country: string} {
+  let belowHeadingRetailer = '';
   let tier1Retailer = '';
   let secondaryRetailer = '';
   let tier2Retailer = '';
@@ -934,6 +1314,12 @@ export function extractCustomerDetailsFromRows(
           inCustomerSection = true;
           sectionStartRow = r;
           rowStartedSection = true;
+          if (!belowHeadingRetailer && r + 1 < limit) {
+            const belowCandidate = sanitizeCustomerCandidate(
+              cleanStr((rawRows[r + 1] ?? [])[c]),
+            );
+            if (belowCandidate) belowHeadingRetailer = belowCandidate;
+          }
           if (!tier1Retailer && isUsableCustomerValue(inlineVal)) {
             tier1Retailer = inlineVal;
           }
@@ -975,6 +1361,14 @@ export function extractCustomerDetailsFromRows(
         inCustomerSection = true;
         sectionStartRow = r;
         rowStartedSection = true;
+        if (!belowHeadingRetailer && r + 1 < limit) {
+          const belowCandidate = sanitizeCustomerCandidate(
+            cleanStr((rawRows[r + 1] ?? [])[c]),
+          );
+          if (belowCandidate) {
+            belowHeadingRetailer = belowCandidate;
+          }
+        }
         const nextInline = nonEmptyCells[idx + 1];
         if (
           nextInline &&
@@ -1053,19 +1447,20 @@ export function extractCustomerDetailsFromRows(
       r <= sectionStartRow + 3 &&
       nonEmptyCells.length === 1
     ) {
-      const candidate = nonEmptyCells[0].val;
-      if (
-        isUsableCustomerValue(candidate) &&
-        !/@/.test(candidate) &&
-        !/^\+?\d[\d\s\-().]{4,}$/.test(candidate)
-      ) {
+      const candidate = sanitizeCustomerCandidate(nonEmptyCells[0].val);
+      if (candidate) {
         plainSectionRetailer = candidate;
       }
     }
   }
 
   return {
-    retailer: tier1Retailer || tier2Retailer || secondaryRetailer || plainSectionRetailer,
+    retailer:
+      belowHeadingRetailer ||
+      tier1Retailer ||
+      tier2Retailer ||
+      secondaryRetailer ||
+      plainSectionRetailer,
     country,
   };
 }
@@ -1091,9 +1486,15 @@ export function extractCustomerDetailsFromWorkbook(
 
   let retailer = '';
   let country = '';
+
+  // 1. Highest priority: dedicated Customer Details sheets (explicitly look below "Customer Details" cell first)
   for (const entry of rankedSheets) {
     const sheet = wb.Sheets[entry.name];
     if (!sheet) continue;
+    const belowCustomer = extractValueBelowCustomerDetailsInSheet(sheet);
+    if (!retailer && belowCustomer) {
+      retailer = belowCustomer;
+    }
     const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
       header: 1,
       defval: null,
@@ -1106,6 +1507,76 @@ export function extractCustomerDetailsFromWorkbook(
     if (retailer && country) break;
   }
 
+  // 2. Scan all sheets for a "Customer Details" heading and read the cell directly below it
+  if (!retailer) {
+    for (const name of wb.SheetNames) {
+      const sheet = wb.Sheets[name];
+      if (!sheet) continue;
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: null,
+      });
+      const rowOffset = sheet['!ref']
+        ? XLSX.utils.decode_range(sheet['!ref']).s.r
+        : 0;
+      const hasOrderHeaders = rows
+        .slice(0, 40)
+        .some((r) => countOrderHeaderMatches(r ?? []) >= 2);
+      const headerIdx = hasOrderHeaders ? findOrderHeaderRowIndex(rows) : -1;
+      const absHeaderRow = headerIdx >= 0 ? headerIdx + rowOffset : undefined;
+
+      const belowCustomer =
+        absHeaderRow !== undefined
+          ? extractValueBelowCustomerDetailsInSheet(sheet, {
+              maxRowExclusive: absHeaderRow,
+            }) ||
+            extractValueBelowCustomerDetailsInSheet(sheet, {
+              minRow: absHeaderRow + 1,
+              skipRow: absHeaderRow,
+            })
+          : extractValueBelowCustomerDetailsInSheet(sheet);
+
+      if (belowCustomer) {
+        retailer = belowCustomer;
+        break;
+      }
+    }
+  }
+
+  // 3. Fallback: check cell D8 in Customer Details sheets, then non-order sheets or above order headers (row 9+)
+  if (!retailer) {
+    for (const entry of rankedSheets) {
+      const sheet = wb.Sheets[entry.name];
+      if (!sheet) continue;
+      const d8Customer = readWorkbookCellD8(sheet);
+      if (d8Customer) {
+        retailer = d8Customer;
+        break;
+      }
+    }
+  }
+
+  if (!retailer) {
+    for (const name of wb.SheetNames) {
+      const sheet = wb.Sheets[name];
+      if (!sheet) continue;
+      const d8Customer = readWorkbookCellD8(sheet);
+      if (!d8Customer) continue;
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: null,
+      });
+      const hasOrderHeaders = rows
+        .slice(0, 40)
+        .some((r) => countOrderHeaderMatches(r ?? []) >= 2);
+      const headerIdx = hasOrderHeaders ? findOrderHeaderRowIndex(rows) : -1;
+      if (!hasOrderHeaders || headerIdx > 7) {
+        retailer = d8Customer;
+        break;
+      }
+    }
+  }
+
   return {retailer, country};
 }
 
@@ -1114,14 +1585,35 @@ function extractOrderSheetMetadata(
   headerRowIdx: number,
   fileName?: string,
   workbookCustomerMeta?: {retailer: string; country: string},
+  sheet?: XLSX.WorkSheet,
 ): {retailer: string; country: string} {
+  const rowOffset = sheet?.['!ref']
+    ? XLSX.utils.decode_range(sheet['!ref']).s.r
+    : 0;
+  const absHeaderRow = headerRowIdx + rowOffset;
+
+  const belowSheetRetailer = sheet
+    ? extractValueBelowCustomerDetailsInSheet(sheet, {
+        maxRowExclusive: absHeaderRow,
+      }) ||
+      extractValueBelowCustomerDetailsInSheet(sheet, {
+        minRow: absHeaderRow + 1,
+        skipRow: absHeaderRow,
+      })
+    : '';
+
   const topMeta = extractCustomerDetailsFromRows(rawRows, headerRowIdx, {
     isCustomerDetailsSheet: false,
   });
 
   // Also scan bottom rows for a trailing "Customer details" block if top rows lacked retailer
   let bottomMeta: {retailer: string; country: string} = {retailer: '', country: ''};
-  if (!workbookCustomerMeta?.retailer && !topMeta.retailer && rawRows.length > headerRowIdx + 1) {
+  if (
+    !workbookCustomerMeta?.retailer &&
+    !belowSheetRetailer &&
+    !topMeta.retailer &&
+    rawRows.length > headerRowIdx + 1
+  ) {
     const hasFooterCustomerSection = rawRows
       .slice(headerRowIdx + 1)
       .some((row) =>
@@ -1138,8 +1630,21 @@ function extractOrderSheetMetadata(
     }
   }
 
+  let d8SheetRetailer = '';
+  if (headerRowIdx > 7) {
+    if (sheet) {
+      d8SheetRetailer = readWorkbookCellD8(sheet);
+    } else {
+      d8SheetRetailer = sanitizeCustomerCandidate(cleanStr((rawRows[7] ?? [])[3]));
+    }
+  }
+
   let retailer =
-    workbookCustomerMeta?.retailer || topMeta.retailer || bottomMeta.retailer;
+    workbookCustomerMeta?.retailer ||
+    belowSheetRetailer ||
+    topMeta.retailer ||
+    bottomMeta.retailer ||
+    d8SheetRetailer;
   const country =
     workbookCustomerMeta?.country || topMeta.country || bottomMeta.country;
 
@@ -1151,7 +1656,1044 @@ function extractOrderSheetMetadata(
 }
 
 const SUMMARY_ROW_RE =
-  /^(total|grand total|subtotal|sub-total|totale|totale generale|somma)$/i;
+  /^(?:[∑Σ]\s*)?(?:total|grand\s*total|order\s*total|final\s*total(?:\s*wholesale)?|net\s*(?:order\s*)?total(?:\s*wholesale)?|total\s*wholesale|wholesale\s*total|total\s*units?|total\s*(?:qty|quantity|pieces|pcs|amount|value|price|cost|due)|amount\s*due|sub[\s-]*total|gross\s*total|order\s*subtotal|(?:order\s+|volume\s+|line\s+|item\s+)?discount(?:\s*\([^)]*\))?|sconto(?:\s*\([^)]*\))?|totale(?:\s*(?:generale|ordine|netto|pezzi|importo|valore))?|somma)(?:\s*(?:\([A-Z€$£₽]{1,5}\)|[A-Z€$£₽]{1,5}))?(?:\s*:)?$/i;
+const GRAND_TOTAL_ROW_RE =
+  /^(?:[∑Σ]\s*)?(?:grand\s*total|order\s*total|final\s*total(?:\s*wholesale)?|net\s*(?:order\s*)?total(?:\s*wholesale)?|total\s*wholesale|wholesale\s*total|total\s*(?:amount|value|price|cost|due)|amount\s*due|totale\s*(?:generale|ordine|netto|importo|valore)|total|totale|somma)(?:\s*(?:\([A-Z€$£₽]{1,5}\)|[A-Z€$£₽]{1,5}))?(?:\s*:)?$/i;
+const SUBTOTAL_ROW_RE =
+  /^(?:sub[\s-]*total|gross\s*total|order\s*subtotal|subtotal\s*wholesale|imponibile)(?:\s*:)?$/i;
+const DISCOUNT_ROW_RE =
+  /^(?:(?:order\s+|volume\s+|trade\s+)?discount(?:\s*\([^)]*\))?|discount\s*%|sconto(?:\s*\([^)]*\))?)(?:\s*:)?$/i;
+const HEADER_UNITS_LABEL_RE =
+  /^(?:total\s*(?:units|qty|quantity|pieces|pcs)|units\s*ordered|ordered\s*units|totale\s*(?:pezzi|qta|quantita)|pezzi\s*totali)(?:\s*:)?$/i;
+const HEADER_NET_TOTAL_LABEL_RE =
+  /^(?:[∑Σ]\s*)?(?:order\s*total|grand\s*total|final\s*total(?:\s*wholesale)?|net\s*(?:order\s*)?total(?:\s*wholesale)?|total\s*due|amount\s*due|totale\s*(?:ordine|generale|netto))(?:\s*(?:\([A-Z€$£₽]{1,5}\)|[A-Z€$£₽]{1,5}))?(?:\s*:)?$/i;
+const HEADER_GENERIC_TOTAL_LABEL_RE =
+  /^(?:[∑Σ]\s*)?(?:total\s*(?:wholesale|amount|value|price|cost)|wholesale\s*total|total|totale(?:\s*(?:importo|valore))?)(?:\s*(?:\([A-Z€$£₽]{1,5}\)|[A-Z€$£₽]{1,5}))?(?:\s*:)?$/i;
+const HEADER_SUBTOTAL_LABEL_RE =
+  /^(?:sub[\s-]*total|gross\s*total|order\s*subtotal|gross\s*wholesale|imponibile)(?:\s*:)?$/i;
+
+type ValueColumnTier =
+  | 'net_extended'
+  | 'extended'
+  | 'gross_extended'
+  | 'net_unit'
+  | 'unit'
+  | 'retail'
+  | 'other_numeric';
+
+const NET_EXTENDED_HEADERS = [
+  'Final Total Wholesale',
+  'Net Extended Wholesale',
+  'Net Total Wholesale',
+  'Net Line Total',
+  'Discounted Total',
+  'Net Total',
+  'Final Total',
+  'Final Extended Price',
+  'Net Amount',
+  'Total Net',
+  'Totale Netto',
+  'Sum Total',
+];
+
+const EXTENDED_HEADERS = [
+  'Extended Wholesale',
+  'Ext. Wholesale',
+  'Ext Wholesale',
+  'Total Wholesale',
+  'Wholesale Total',
+  'Extended Price',
+  'Ext. Price',
+  'Extended Total',
+  'Ext. Total',
+  'Ext Total',
+  'Line Total',
+  'Total Price',
+  'Total Value',
+  'Total Amount',
+  'Total Cost',
+  'Extended Cost',
+  'Line Amount',
+  'Total',
+  'Totale',
+  'Importo',
+  'Valore',
+  'Amount',
+  'Value',
+  'Subtotal',
+  'Sub Total',
+  'Sub-Total',
+];
+
+const GROSS_EXTENDED_HEADERS = [
+  'Original Ext. Wholesale',
+  'Original Extended Wholesale',
+  'Orig. Ext. Wholesale',
+  'Gross Extended Wholesale',
+  'Gross Wholesale',
+  'Original Wholesale',
+];
+
+const NET_UNIT_HEADERS = [
+  'Final Unit Cost',
+  'Final Unit Wholesale',
+  'Net Unit Price',
+  'Net Unit Wholesale',
+  'Net Wholesale',
+  'Discounted Wholesale',
+  'Discounted Unit Price',
+  'Discounted Price',
+  'Net Price',
+];
+
+const UNIT_HEADERS = [
+  'Unit Wholesale',
+  'Wholesale Price',
+  'Wholesale Cost',
+  'Wholesale',
+  'Unit Price',
+  'Unit Cost',
+  'Price',
+  'Cost',
+  'Prezzo',
+  'Prezzo Unitario',
+  'Costo',
+];
+
+const RETAIL_HEADERS = [
+  'Retail',
+  'Unit Retail',
+  'Total Retail',
+  'Suggested Retail',
+  'MSRP',
+  'RRP',
+  'Listino',
+  'Prezzo Pubblico',
+];
+
+const NON_MONEY_COLUMN_RE =
+  /^(?:style\s*(?:#|number|code|name|id|tag|tags|image)?|model|modello|color\s*(?:#|code|name)?|colore|units?|qty|quantity|pieces|pcs|quantita|quantità|qta|pezzi|size|taglia|tg|bulk|image|photo|foto|picture|retailer|customer|client|buyer|country|area|category|subcategory|specifica|silhouette|drop|fit|linea|vestibilita|vestibilità|macro\s*analisi|sottogruppo|subgroup|sku|upc|ean|barcode|gtin|date|start\s*ship|complete\s*ship|delivery|ship|season|currency|valuta|notes?|comments?|description|descrizione|line\s*#|row\s*#|id\s*joor|identifier|discount(?:\s*%)?|disc(?:\s*%)?|item\s*discount|line\s*discount|sconto)$/i;
+
+function matchesAnyHeaderCandidate(header: string, list: string[]): boolean {
+  return list.some((cand) => headerMatchesCandidate(header, cand));
+}
+
+function classifyValueColumnTier(
+  header: string,
+  colIdx: number,
+  excludedCols: Set<number>,
+): ValueColumnTier | null {
+  if (excludedCols.has(colIdx)) return null;
+  const trimmed = cleanStr(header);
+  if (!trimmed) return 'other_numeric';
+  const stripped = stripHeaderDecorations(trimmed);
+  if (NON_MONEY_COLUMN_RE.test(normalizeHeaderLabel(trimmed)) || NON_MONEY_COLUMN_RE.test(stripped)) {
+    return null;
+  }
+  if (matchesAnyHeaderCandidate(trimmed, NET_EXTENDED_HEADERS)) return 'net_extended';
+  if (matchesAnyHeaderCandidate(trimmed, EXTENDED_HEADERS)) return 'extended';
+  if (matchesAnyHeaderCandidate(trimmed, GROSS_EXTENDED_HEADERS)) return 'gross_extended';
+  if (matchesAnyHeaderCandidate(trimmed, NET_UNIT_HEADERS)) return 'net_unit';
+  if (matchesAnyHeaderCandidate(trimmed, UNIT_HEADERS)) return 'unit';
+  if (
+    matchesAnyHeaderCandidate(trimmed, RETAIL_HEADERS) ||
+    /\b(?:retail|msrp|rrp)\b/i.test(stripped)
+  ) {
+    return 'retail';
+  }
+  return 'other_numeric';
+}
+
+interface DeclaredOrderSummary {
+  declaredUnits: number | null;
+  declaredNetTotal: number | null;
+  declaredGrossTotal: number | null;
+  declaredDiscountRate: number | null;
+  footerUnits: number | null;
+  footerByCol: Map<number, number>;
+  footerLabeledNetTotal: number | null;
+}
+
+function scanKeyValueSummaryRows(
+  rows: unknown[][],
+  startRow: number,
+  endRowExclusive: number,
+  sheet?: XLSX.WorkSheet,
+  rowOffset = 0,
+): {
+  units: number | null;
+  netTotal: number | null;
+  netTotalRank: number;
+  subtotal: number | null;
+  discountRate: number | null;
+} {
+  let units: number | null = null;
+  let netTotal: number | null = null;
+  let netTotalRank = 0;
+  let subtotal: number | null = null;
+  let discountRate: number | null = null;
+
+  const limit = Math.min(rows.length, endRowExclusive);
+  for (let rIdx = Math.max(0, startRow); rIdx < limit; rIdx++) {
+    const rowArr = rows[rIdx] ?? [];
+    for (let cIdx = 0; cIdx < Math.min(rowArr.length, 40); cIdx++) {
+      const rawCell = sheet
+        ? readCellRaw(sheet, rIdx + rowOffset, cIdx, rowArr)
+        : rowArr[cIdx];
+      const text = cleanStr(rawCell);
+      if (!text) continue;
+
+      const inlineMatch = text.match(/^([^:]{2,45}):\s*(.+)$/);
+      if (inlineMatch) {
+        const lbl = inlineMatch[1].trim();
+        const rhs = inlineMatch[2].trim();
+        if (HEADER_UNITS_LABEL_RE.test(lbl) && /\d/.test(rhs)) {
+          const v = parseNumericValue(rhs);
+          if (v > 0 && units === null) units = v;
+          continue;
+        }
+        if (HEADER_NET_TOTAL_LABEL_RE.test(lbl) && /\d/.test(rhs)) {
+          const v = parseNumericValue(rhs);
+          if (v > 0 && netTotalRank <= 3) {
+            netTotal = v;
+            netTotalRank = 3;
+          }
+          continue;
+        }
+        if (HEADER_GENERIC_TOTAL_LABEL_RE.test(lbl) && /\d/.test(rhs)) {
+          const v = parseNumericValue(rhs);
+          if (v > 0 && netTotalRank < 2) {
+            netTotal = v;
+            netTotalRank = 2;
+          }
+          continue;
+        }
+        if (HEADER_SUBTOTAL_LABEL_RE.test(lbl) && /\d/.test(rhs)) {
+          const v = parseNumericValue(rhs);
+          if (v > 0 && subtotal === null) subtotal = v;
+          continue;
+        }
+        if (DISCOUNT_ROW_RE.test(lbl) && /\d/.test(rhs)) {
+          const d = readCellDiscountFraction(rhs);
+          if (d > 0 && discountRate === null) discountRate = d;
+          continue;
+        }
+      }
+
+      const readAdjacentRightOrBelow = (): {raw: unknown; col: number; row: number} | null => {
+        for (let offset = 1; offset <= 4 && cIdx + offset < rowArr.length; offset++) {
+          const adj = sheet
+            ? readCellRaw(sheet, rIdx + rowOffset, cIdx + offset, rowArr)
+            : rowArr[cIdx + offset];
+          const s = cleanStr(adj);
+          if (s && /\d/.test(s)) {
+            return {raw: adj, col: cIdx + offset, row: rIdx + rowOffset};
+          }
+        }
+        if (rIdx + 1 < limit) {
+          const nextRowArr = rows[rIdx + 1] ?? [];
+          const below = sheet
+            ? readCellRaw(sheet, rIdx + 1 + rowOffset, cIdx, nextRowArr)
+            : nextRowArr[cIdx];
+          const s = cleanStr(below);
+          if (s && /\d/.test(s)) {
+            return {raw: below, col: cIdx, row: rIdx + 1 + rowOffset};
+          }
+        }
+        return null;
+      };
+
+      if (HEADER_UNITS_LABEL_RE.test(text) && units === null) {
+        const adj = readAdjacentRightOrBelow();
+        const v = adj ? parseNumericValue(adj.raw) : 0;
+        if (v > 0) units = v;
+      } else if (HEADER_NET_TOTAL_LABEL_RE.test(text)) {
+        const adj = readAdjacentRightOrBelow();
+        const v = adj ? parseNumericValue(adj.raw) : 0;
+        if (v > 0 && netTotalRank <= 3) {
+          netTotal = v;
+          netTotalRank = 3;
+        }
+      } else if (HEADER_GENERIC_TOTAL_LABEL_RE.test(text)) {
+        const adj = readAdjacentRightOrBelow();
+        const v = adj ? parseNumericValue(adj.raw) : 0;
+        if (v > 0 && netTotalRank < 2) {
+          netTotal = v;
+          netTotalRank = 2;
+        }
+      } else if (HEADER_SUBTOTAL_LABEL_RE.test(text) && subtotal === null) {
+        const adj = readAdjacentRightOrBelow();
+        const v = adj ? parseNumericValue(adj.raw) : 0;
+        if (v > 0) subtotal = v;
+      } else if (DISCOUNT_ROW_RE.test(text) && discountRate === null) {
+        const pctInLabel = text.match(/(\d+(?:[.,]\d+)?)\s*%/);
+        if (pctInLabel?.[1]) {
+          const d = parseNumericValue(pctInLabel[1]) / 100;
+          if (d > 0 && d < 0.9) discountRate = d;
+        } else {
+          const adj = readAdjacentRightOrBelow();
+          if (adj) {
+            const d = readCellDiscountFraction(adj.raw, sheet, adj.row, adj.col);
+            if (d > 0 && d < 0.9) discountRate = d;
+          }
+        }
+      }
+    }
+  }
+
+  return {units, netTotal, netTotalRank, subtotal, discountRate};
+}
+
+function extractWorkbookDeclaredSummary(params: {
+  rawRows: unknown[][];
+  headerRowIdx: number;
+  footerSummaryRows: Array<{
+    rowIdx: number;
+    rowArr: unknown[];
+    label: string;
+    isGrandTotal: boolean;
+    isSubtotal: boolean;
+    isDiscount: boolean;
+  }>;
+  colUnits: number;
+  colBulk: number;
+  sizeCols: Array<{idx: number; label: string}>;
+  colTiers: Map<number, ValueColumnTier>;
+  sheet?: XLSX.WorkSheet;
+  rowOffset: number;
+  workbook?: XLSX.WorkBook;
+  primarySheetName?: string;
+}): DeclaredOrderSummary {
+  const {
+    rawRows,
+    headerRowIdx,
+    footerSummaryRows,
+    colUnits,
+    colBulk,
+    sizeCols,
+    colTiers,
+    sheet,
+    rowOffset,
+    workbook,
+    primarySheetName,
+  } = params;
+
+  const readVal = (rIdx: number, cIdx: number, rowArr: unknown[]): unknown =>
+    sheet ? readCellRaw(sheet, rIdx + rowOffset, cIdx, rowArr) : rowArr[cIdx];
+
+  let footerUnits: number | null = null;
+  const footerByCol = new Map<number, number>();
+  let footerLabeledNetTotal: number | null = null;
+  let footerLabeledNetTotalRank = 0;
+  let footerSubtotal: number | null = null;
+  let footerDiscountRate: number | null = null;
+
+  for (const fr of footerSummaryRows) {
+    const r = fr.rowArr;
+    if (fr.isDiscount) {
+      const pctInLabel = fr.label.match(/(\d+(?:[.,]\d+)?)\s*%/);
+      if (pctInLabel?.[1]) {
+        const d = parseNumericValue(pctInLabel[1]) / 100;
+        if (d > 0 && d < 0.9) footerDiscountRate = d;
+      }
+      if (footerDiscountRate === null) {
+        for (let c = 0; c < r.length; c++) {
+          const cellRaw = readVal(fr.rowIdx, c, r);
+          const s = cleanStr(cellRaw);
+          if (!s || !/\d/.test(s)) continue;
+          const d = readCellDiscountFraction(cellRaw, sheet, fr.rowIdx + rowOffset, c);
+          if (d > 0 && d < 0.9 && (s.includes('%') || Math.abs(parseNumericValue(cellRaw)) < 1)) {
+            footerDiscountRate = d;
+            break;
+          }
+        }
+      }
+      continue;
+    }
+
+    if (fr.isSubtotal) {
+      for (const [cIdx, tier] of colTiers.entries()) {
+        if (tier === 'retail' || tier === 'unit' || tier === 'net_unit') continue;
+        const v = parseNumericValue(readVal(fr.rowIdx, cIdx, r));
+        if (v > 0) {
+          footerSubtotal = v;
+          break;
+        }
+      }
+      if (footerSubtotal === null) {
+        for (let c = r.length - 1; c >= 0; c--) {
+          if (c === colUnits || c === colBulk) continue;
+          const s = cleanStr(readVal(fr.rowIdx, c, r));
+          if (s && /\d/.test(s) && !SUBTOTAL_ROW_RE.test(s)) {
+            const v = parseNumericValue(s);
+            if (v > 0) {
+              footerSubtotal = v;
+              break;
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (fr.isGrandTotal) {
+      let totSizeSum = 0;
+      for (const sc of sizeCols) {
+        const q = parseNumericValue(readVal(fr.rowIdx, sc.idx, r));
+        if (q > 0) totSizeSum += q;
+      }
+      const totBulk = colBulk >= 0 ? Math.max(0, parseNumericValue(readVal(fr.rowIdx, colBulk, r))) : 0;
+      const totRawUnits = colUnits >= 0 ? parseNumericValue(readVal(fr.rowIdx, colUnits, r)) : 0;
+      const totUnits = totRawUnits > 0 ? totRawUnits : totSizeSum + totBulk;
+      if (totUnits > 0) footerUnits = totUnits;
+
+      const rowColVals = new Map<number, number>();
+      for (const [cIdx] of colTiers.entries()) {
+        const v = parseNumericValue(readVal(fr.rowIdx, cIdx, r));
+        if (v > 0) {
+          rowColVals.set(cIdx, v);
+        }
+      }
+      if (rowColVals.size > 0) {
+        for (const [cIdx, v] of rowColVals.entries()) {
+          footerByCol.set(cIdx, v);
+        }
+      }
+
+      // Also check key-value total cells on this footer row (e.g. col label "Order Total" followed by money value)
+      for (let c = 0; c < r.length; c++) {
+        const cellTxt = cleanStr(readVal(fr.rowIdx, c, r));
+        if (!cellTxt) continue;
+        const isExplicitNetOrderLabel = HEADER_NET_TOTAL_LABEL_RE.test(cellTxt);
+        if (isExplicitNetOrderLabel || GRAND_TOTAL_ROW_RE.test(cellTxt)) {
+          for (let off = 1; off <= 4 && c + off < r.length; off++) {
+            const adjCol = c + off;
+            if (adjCol === colUnits || adjCol === colBulk) continue;
+            const adjTier = colTiers.get(adjCol);
+            // Allow key-value Order Total / Grand Total / Final Total even if stacked below a unit column;
+            // only guard generic "Total" labels against accidentally picking unit-price column cells
+            if (
+              !isExplicitNetOrderLabel &&
+              (adjTier === 'unit' || adjTier === 'net_unit' || adjTier === 'retail')
+            ) {
+              continue;
+            }
+            const adjRaw = readVal(fr.rowIdx, adjCol, r);
+            const adjStr = cleanStr(adjRaw);
+            if (adjStr && /\d/.test(adjStr)) {
+              const v = parseNumericValue(adjRaw);
+              if (v > 0) {
+                const rank = isExplicitNetOrderLabel ? 3 : 2;
+                if (rank >= footerLabeledNetTotalRank) {
+                  footerLabeledNetTotal = v;
+                  footerLabeledNetTotalRank = rank;
+                }
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Scan header block above table in primary sheet
+  const headerScan = scanKeyValueSummaryRows(rawRows, 0, headerRowIdx, sheet, rowOffset);
+
+  // Scan all other sheets in workbook (e.g. Summary / Order Details) if present
+  let otherUnits: number | null = null;
+  let otherNetTotal: number | null = null;
+  let otherNetTotalRank = 0;
+  let otherSubtotal: number | null = null;
+  let otherDiscountRate: number | null = null;
+
+  if (workbook && workbook.SheetNames.length > 1) {
+    for (const sName of workbook.SheetNames) {
+      if (primarySheetName && sName === primarySheetName) continue;
+      const ws = workbook.Sheets[sName];
+      if (!ws) continue;
+      const sOffset = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;
+      const sRows = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+        header: 1,
+        defval: null,
+      });
+      const hasTableHeader = sRows
+        .slice(0, 40)
+        .some((row) => countOrderHeaderMatches(row ?? []) >= 2);
+      const scanLimit = hasTableHeader
+        ? findOrderHeaderRowIndex(sRows)
+        : Math.min(sRows.length, 150);
+      const scanned = scanKeyValueSummaryRows(sRows, 0, scanLimit, ws, sOffset);
+      if (otherUnits === null && scanned.units !== null) otherUnits = scanned.units;
+      if (scanned.netTotal !== null && scanned.netTotalRank > otherNetTotalRank) {
+        otherNetTotal = scanned.netTotal;
+        otherNetTotalRank = scanned.netTotalRank;
+      }
+      if (otherSubtotal === null && scanned.subtotal !== null) otherSubtotal = scanned.subtotal;
+      if (otherDiscountRate === null && scanned.discountRate !== null) {
+        otherDiscountRate = scanned.discountRate;
+      }
+    }
+  }
+
+  // Pick best footer value by column tier priority (never let unit column override extended column!)
+  let footerBestColValue: number | null = null;
+  const tierPriority: ValueColumnTier[] = [
+    'net_extended',
+    'extended',
+    'gross_extended',
+    'other_numeric',
+    'net_unit',
+    'unit',
+  ];
+  for (const tierTarget of tierPriority) {
+    for (const [cIdx, val] of footerByCol.entries()) {
+      if (colTiers.get(cIdx) === tierTarget && val > 0) {
+        footerBestColValue = val;
+        break;
+      }
+    }
+    if (footerBestColValue !== null) break;
+  }
+
+  // Check if footerBestColValue ONLY came from a 'unit' or 'net_unit' column while a true header/summary net total exists
+  const footerBestColIdx = [...footerByCol.entries()].find(
+    ([, val]) => val === footerBestColValue,
+  )?.[0];
+  const footerBestTier =
+    footerBestColIdx !== undefined ? colTiers.get(footerBestColIdx) : undefined;
+  const footerCameOnlyFromUnitCol =
+    footerBestTier === 'unit' || footerBestTier === 'net_unit';
+
+  let declaredNetTotal: number | null = null;
+  if (headerScan.netTotal !== null && headerScan.netTotalRank >= 3) {
+    declaredNetTotal = headerScan.netTotal;
+  } else if (otherNetTotal !== null && otherNetTotalRank >= 3) {
+    declaredNetTotal = otherNetTotal;
+  } else if (footerLabeledNetTotal !== null && footerLabeledNetTotalRank >= 3) {
+    declaredNetTotal = footerLabeledNetTotal;
+  } else if (!footerCameOnlyFromUnitCol && (footerBestColValue !== null || footerLabeledNetTotal !== null)) {
+    declaredNetTotal =
+      footerLabeledNetTotal !== null &&
+      footerDiscountRate !== null &&
+      footerBestColValue !== null &&
+      footerLabeledNetTotal < footerBestColValue
+        ? footerLabeledNetTotal
+        : (footerBestColValue ?? footerLabeledNetTotal);
+  } else if (headerScan.netTotal !== null) {
+    declaredNetTotal = headerScan.netTotal;
+  } else if (otherNetTotal !== null) {
+    declaredNetTotal = otherNetTotal;
+  } else if (footerLabeledNetTotal !== null) {
+    declaredNetTotal = footerLabeledNetTotal;
+  } else if (!footerCameOnlyFromUnitCol && footerBestColValue !== null) {
+    declaredNetTotal = footerBestColValue;
+  }
+
+  const declaredUnits = footerUnits ?? headerScan.units ?? otherUnits ?? null;
+  const declaredGrossTotal = footerSubtotal ?? headerScan.subtotal ?? otherSubtotal ?? null;
+  const declaredDiscountRate =
+    footerDiscountRate ?? headerScan.discountRate ?? otherDiscountRate ?? null;
+
+  return {
+    declaredUnits,
+    declaredNetTotal,
+    declaredGrossTotal,
+    declaredDiscountRate,
+    footerUnits,
+    footerByCol,
+    footerLabeledNetTotal,
+  };
+}
+
+interface ParsedItemCandidateRow {
+  rowIdx: number;
+  rowArr: unknown[];
+  units: number;
+  sizeUnits?: Record<string, number>;
+  rawStyleName: string;
+  rawStyleCell: string;
+  rawColorName: string;
+  rawColorCode: string;
+  origColVal: number;
+  discountFrac: number;
+}
+
+interface ValueStrategy {
+  id: string;
+  label: string;
+  tier: ValueColumnTier | 'computed_net_unit' | 'computed_unit' | 'reconciled';
+  colIdx: number | null;
+  isUnitMultiplied: boolean;
+  isRetail: boolean;
+  isUnitDirectFallback: boolean;
+  values: number[];
+  origValues: number[];
+  sum: number;
+}
+
+function verifyAndSelectOrderValues(params: {
+  itemRows: ParsedItemCandidateRow[];
+  headers: string[];
+  colTiers: Map<number, ValueColumnTier>;
+  colOrigValue: number;
+  colDiscount: number;
+  declared: DeclaredOrderSummary;
+  sheet?: XLSX.WorkSheet;
+  rowOffset: number;
+}): {
+  chosenValues: number[];
+  chosenOrigValues: number[];
+  valueSource: string;
+  verificationAttempts: number;
+  resolvedDeclaredValue: number | null;
+} {
+  const {
+    itemRows,
+    headers,
+    colTiers,
+    colOrigValue,
+    colDiscount,
+    declared,
+    sheet,
+    rowOffset,
+  } = params;
+
+  const readNum = (row: ParsedItemCandidateRow, cIdx: number): number => {
+    if (cIdx < 0) return 0;
+    const raw = sheet
+      ? readCellRaw(sheet, row.rowIdx + rowOffset, cIdx, row.rowArr)
+      : row.rowArr[cIdx];
+    return parseNumericValue(raw);
+  };
+
+  const strategies: ValueStrategy[] = [];
+  const hasLineDiscount = colDiscount >= 0 && itemRows.some((r) => r.discountFrac > 0);
+  const unitCols: Array<{cIdx: number; tier: 'net_unit' | 'unit'}> = [];
+
+  for (const [cIdx, tier] of colTiers.entries()) {
+    if (tier === 'net_unit' || tier === 'unit') {
+      unitCols.push({cIdx, tier});
+    }
+  }
+
+  const computeRowFallback = (row: ParsedItemCandidateRow, discountScale = 1): number => {
+    if (row.origColVal > 0 && discountScale === 1) return row.origColVal;
+    for (const u of unitCols) {
+      if (u.tier === 'net_unit') {
+        const p = readNum(row, u.cIdx);
+        if (p > 0 && row.units > 0) return p * row.units;
+      }
+    }
+    for (const u of unitCols) {
+      if (u.tier === 'unit') {
+        const p = readNum(row, u.cIdx);
+        if (p > 0 && row.units > 0) {
+          const lineDisc = row.discountFrac > 0 ? 1 - row.discountFrac : 1;
+          return p * row.units * lineDisc * discountScale;
+        }
+      }
+    }
+    return 0;
+  };
+
+  // 1. Direct extended columns (net_extended, extended, gross_extended, other_numeric)
+  for (const [cIdx, tier] of colTiers.entries()) {
+    if (tier === 'retail' || tier === 'unit' || tier === 'net_unit') continue;
+    const colLabel = cleanStr(headers[cIdx]) || `Col ${cIdx + 1}`;
+    const rawColNums = itemRows.map((row) => readNum(row, cIdx));
+    if (rawColNums.every((v) => v <= 0)) continue;
+
+    // Fill rare empty cells on positive-unit rows using fallback
+    const filled = rawColNums.map((v, idx) =>
+      v > 0 ? v : itemRows[idx].units > 0 ? computeRowFallback(itemRows[idx]) : 0,
+    );
+    const origs = itemRows.map((row, idx) =>
+      row.origColVal > 0 ? row.origColVal : filled[idx],
+    );
+    strategies.push({
+      id: `col:${cIdx}`,
+      label: colLabel,
+      tier,
+      colIdx: cIdx,
+      isUnitMultiplied: false,
+      isRetail: false,
+      isUnitDirectFallback: false,
+      values: filled,
+      origValues: origs,
+      sum: filled.reduce((a, b) => a + b, 0),
+    });
+
+    if (hasLineDiscount && tier !== 'net_extended') {
+      const discVals = filled.map((v, idx) =>
+        itemRows[idx].discountFrac > 0 ? v * (1 - itemRows[idx].discountFrac) : v,
+      );
+      strategies.push({
+        id: `col_line_disc:${cIdx}`,
+        label: `${colLabel} (-sconto riga)`,
+        tier: 'net_extended',
+        colIdx: cIdx,
+        isUnitMultiplied: false,
+        isRetail: false,
+        isUnitDirectFallback: false,
+        values: discVals,
+        origValues: filled,
+        sum: discVals.reduce((a, b) => a + b, 0),
+      });
+    }
+  }
+
+  // 2. Unit Price * Units (for net_unit and unit columns)
+  for (const {cIdx, tier} of unitCols) {
+    const colLabel = cleanStr(headers[cIdx]) || `Col ${cIdx + 1}`;
+    const unitNums = itemRows.map((row) => readNum(row, cIdx));
+    if (unitNums.every((v) => v <= 0)) continue;
+
+    const multiplied = unitNums.map((p, idx) => p * itemRows[idx].units);
+    const origs = itemRows.map((row, idx) =>
+      row.origColVal > 0 ? row.origColVal : multiplied[idx],
+    );
+
+    strategies.push({
+      id: `mul:${cIdx}`,
+      label: `Units × ${colLabel}`,
+      tier: tier === 'net_unit' ? 'computed_net_unit' : 'computed_unit',
+      colIdx: cIdx,
+      isUnitMultiplied: true,
+      isRetail: false,
+      isUnitDirectFallback: false,
+      values: multiplied,
+      origValues: origs,
+      sum: multiplied.reduce((a, b) => a + b, 0),
+    });
+
+    if (hasLineDiscount && tier === 'unit') {
+      const mulDisc = multiplied.map((v, idx) =>
+        itemRows[idx].discountFrac > 0 ? v * (1 - itemRows[idx].discountFrac) : v,
+      );
+      strategies.push({
+        id: `mul_line_disc:${cIdx}`,
+        label: `Units × ${colLabel} (-sconto riga)`,
+        tier: 'computed_net_unit',
+        colIdx: cIdx,
+        isUnitMultiplied: true,
+        isRetail: false,
+        isUnitDirectFallback: false,
+        values: mulDisc,
+        origValues: multiplied,
+        sum: mulDisc.reduce((a, b) => a + b, 0),
+      });
+    }
+
+    // Also retain unmultiplied unit col ONLY as a lowest-rank fallback if declared total proves it's actually extended
+    strategies.push({
+      id: `unit_direct:${cIdx}`,
+      label: `${colLabel} (diretto)`,
+      tier,
+      colIdx: cIdx,
+      isUnitMultiplied: false,
+      isRetail: false,
+      isUnitDirectFallback: true,
+      values: unitNums,
+      origValues: origs,
+      sum: unitNums.reduce((a, b) => a + b, 0),
+    });
+  }
+
+  // 3. Original extended column if not yet included
+  if (colOrigValue >= 0 && !strategies.some((s) => s.colIdx === colOrigValue && !s.isUnitMultiplied)) {
+    const colLabel = cleanStr(headers[colOrigValue]) || `Col ${colOrigValue + 1}`;
+    const vals = itemRows.map((row) => row.origColVal);
+    if (vals.some((v) => v > 0)) {
+      strategies.push({
+        id: `orig:${colOrigValue}`,
+        label: colLabel,
+        tier: 'gross_extended',
+        colIdx: colOrigValue,
+        isUnitMultiplied: false,
+        isRetail: false,
+        isUnitDirectFallback: false,
+        values: vals,
+        origValues: vals,
+        sum: vals.reduce((a, b) => a + b, 0),
+      });
+    }
+  }
+
+  // 4. Document-level Discount / Declared Net Total reconciliation strategies
+  const baseStrategies = [...strategies];
+  if (declared.declaredDiscountRate !== null && declared.declaredDiscountRate > 0 && declared.declaredDiscountRate < 0.85) {
+    const factor = 1 - declared.declaredDiscountRate;
+    for (const s of baseStrategies) {
+      if (s.isRetail || s.isUnitDirectFallback || s.tier === 'net_extended' || s.tier === 'computed_net_unit') {
+        continue;
+      }
+      const discounted = s.values.map((v) => v * factor);
+      strategies.push({
+        id: `doc_disc:${s.id}`,
+        label: `${s.label} (-${(declared.declaredDiscountRate * 100).toFixed(0)}%)`,
+        tier: 'reconciled',
+        colIdx: s.colIdx,
+        isUnitMultiplied: s.isUnitMultiplied,
+        isRetail: false,
+        isUnitDirectFallback: false,
+        values: discounted,
+        origValues: s.values,
+        sum: discounted.reduce((a, b) => a + b, 0),
+      });
+    }
+  }
+
+  if (declared.declaredNetTotal !== null && declared.declaredNetTotal > 0) {
+    const targetNet = declared.declaredNetTotal;
+    for (const s of baseStrategies) {
+      if (s.isRetail || s.isUnitDirectFallback || s.sum <= targetNet + 0.05) continue;
+      const impliedFactor = targetNet / s.sum;
+      const matchesGrossSubtotal =
+        declared.declaredGrossTotal !== null &&
+        Math.abs(s.sum - declared.declaredGrossTotal) <= Math.max(0.5, declared.declaredGrossTotal * 0.005);
+      const matchesFooterSubtotal =
+        s.colIdx !== null &&
+        declared.footerByCol.get(s.colIdx) !== undefined &&
+        Math.abs(s.sum - (declared.footerByCol.get(s.colIdx) ?? 0)) < 0.05;
+      const cleanOrderDiscount =
+        impliedFactor >= 0.4 &&
+        impliedFactor <= 0.995 &&
+        (s.isUnitMultiplied || matchesGrossSubtotal || matchesFooterSubtotal);
+      if (matchesGrossSubtotal || cleanOrderDiscount) {
+        const pctLabel = Math.round((1 - impliedFactor) * 100);
+        const reconciled = s.values.map((v) => v * impliedFactor);
+        strategies.push({
+          id: `reconcile_net:${s.id}`,
+          label: `${s.label} (-${pctLabel}% ordine)`,
+          tier: 'reconciled',
+          colIdx: s.colIdx,
+          isUnitMultiplied: s.isUnitMultiplied,
+          isRetail: false,
+          isUnitDirectFallback: false,
+          values: reconciled,
+          origValues: s.values,
+          sum: reconciled.reduce((a, b) => a + b, 0),
+        });
+      }
+    }
+  }
+
+  // 5. Retail columns ONLY as absolute last resort when no non-retail strategies exist
+  if (!strategies.some((s) => !s.isRetail && s.sum > 0)) {
+    for (const [cIdx, tier] of colTiers.entries()) {
+      if (tier !== 'retail') continue;
+      const colLabel = cleanStr(headers[cIdx]) || `Col ${cIdx + 1}`;
+      const rawVals = itemRows.map((row) => readNum(row, cIdx));
+      if (rawVals.some((v) => v > 0)) {
+        strategies.push({
+          id: `retail:${cIdx}`,
+          label: colLabel,
+          tier: 'retail',
+          colIdx: cIdx,
+          isUnitMultiplied: false,
+          isRetail: true,
+          isUnitDirectFallback: false,
+          values: rawVals,
+          origValues: rawVals,
+          sum: rawVals.reduce((a, b) => a + b, 0),
+        });
+      }
+    }
+  }
+
+  // Determine authoritative targetDeclaredValue: ignore a unit-column footer sum if ANY extended/computed strategy disagrees with it!
+  let targetDeclaredValue = declared.declaredNetTotal;
+  if (
+    targetDeclaredValue === null &&
+    declared.footerByCol.size > 0
+  ) {
+    const firstFooterEntry = [...declared.footerByCol.entries()].find(
+      ([cIdx]) => colTiers.get(cIdx) !== 'unit' && colTiers.get(cIdx) !== 'net_unit' && colTiers.get(cIdx) !== 'retail',
+    );
+    if (firstFooterEntry) {
+      targetDeclaredValue = firstFooterEntry[1];
+    }
+  }
+
+  // Unit-price trap detector: returns true when an unmultiplied strategy holds per-unit values instead of extended line totals
+  const multiUnitIndices = itemRows
+    .map((r, idx) => (r.units >= 2 ? idx : -1))
+    .filter((idx) => idx >= 0);
+
+  const checkBehavesLikeUnitPrice = (s: ValueStrategy): boolean => {
+    if (s.isUnitMultiplied || s.isRetail || s.values.length === 0) return false;
+    if (s.isUnitDirectFallback) return true;
+    if (multiUnitIndices.length === 0) return false;
+
+    // Compare against explicit unit columns
+    for (const {cIdx} of unitCols) {
+      if (s.colIdx === cIdx) return true;
+      let matchCount = 0;
+      for (const idx of multiUnitIndices) {
+        const uVal = readNum(itemRows[idx], cIdx);
+        const sVal = s.values[idx];
+        if (uVal > 0 && Math.abs(sVal - uVal) <= Math.max(0.05, uVal * 0.015)) {
+          matchCount++;
+        }
+      }
+      if (matchCount / multiUnitIndices.length >= 0.6) return true;
+    }
+
+    // Compare against any other non-retail column whose values equal s.values * units
+    for (const other of strategies) {
+      if (other === s || other.isRetail || other.colIdx === s.colIdx) continue;
+      let extMatch = 0;
+      for (const idx of multiUnitIndices) {
+        const expectedExt = s.values[idx] * itemRows[idx].units;
+        const oVal = other.values[idx];
+        if (
+          expectedExt > s.values[idx] * 1.1 &&
+          Math.abs(oVal - expectedExt) <= Math.max(0.15, expectedExt * 0.12)
+        ) {
+          extMatch++;
+        }
+      }
+      if (extMatch / multiUnitIndices.length >= 0.6) return true;
+    }
+
+    return false;
+  };
+
+  const tierScoreMap: Record<ValueStrategy['tier'], number> = {
+    net_extended: 120,
+    extended: 100,
+    computed_net_unit: 90,
+    computed_unit: 78,
+    gross_extended: 60,
+    reconciled: 55,
+    other_numeric: 20,
+    net_unit: -250,
+    unit: -300,
+    retail: -800,
+  };
+
+  const scoreStrategy = (s: ValueStrategy): number => {
+    if (s.sum <= 0) return -9999;
+    let score = tierScoreMap[s.tier] ?? 0;
+    const isUnitTrap = checkBehavesLikeUnitPrice(s);
+
+    if (targetDeclaredValue !== null && targetDeclaredValue > 0) {
+      const diff = Math.abs(s.sum - targetDeclaredValue);
+      if (diff < 0.05) {
+        score += 2000;
+      } else if (diff < Math.max(1.0, targetDeclaredValue * 0.005)) {
+        score += 1200;
+      } else if (diff < Math.max(5.0, targetDeclaredValue * 0.02)) {
+        score += 400;
+      }
+    }
+
+    // Bonus when row values agree with units * unitPrice (within +/-15% to allow discounts)
+    if (unitCols.length > 0 && !s.isUnitDirectFallback) {
+      let physicsOk = 0;
+      let checked = 0;
+      for (const idx of multiUnitIndices) {
+        const row = itemRows[idx];
+        let refUnit = 0;
+        for (const u of unitCols) {
+          const p = readNum(row, u.cIdx);
+          if (p > 0) {
+            refUnit = p;
+            break;
+          }
+        }
+        if (refUnit > 0) {
+          checked++;
+          const expected = refUnit * row.units;
+          if (Math.abs(s.values[idx] - expected) <= Math.max(0.25, expected * 0.25)) {
+            physicsOk++;
+          }
+        }
+      }
+      if (checked > 0 && physicsOk / checked >= 0.6) {
+        score += 220;
+      }
+    }
+
+    if (isUnitTrap) {
+      const matchesDeclaredExactly =
+        targetDeclaredValue !== null &&
+        Math.abs(s.sum - targetDeclaredValue) < 0.05;
+      if (!matchesDeclaredExactly) {
+        score -= 650;
+      }
+    }
+
+    // Slight preference for native columns over reconstructed formulas when totals tie
+    if (s.tier === 'reconciled') {
+      score -= 2;
+    }
+
+    return score;
+  };
+
+  // Iterative Verification Loop: score, rank, and verify top candidates until parity & physics pass
+  const ranked = [...strategies].sort((a, b) => scoreStrategy(b) - scoreStrategy(a));
+  let attempts = 0;
+  let winner: ValueStrategy | null = null;
+
+  for (const cand of ranked) {
+    attempts++;
+    const isUnitTrap = checkBehavesLikeUnitPrice(cand);
+    const declaredOk =
+      targetDeclaredValue === null ||
+      Math.abs(cand.sum - targetDeclaredValue) < 0.05;
+
+    if (!isUnitTrap && declaredOk) {
+      winner = cand;
+      break;
+    }
+    if (!winner) {
+      winner = cand;
+    } else {
+      const winnerTrap = checkBehavesLikeUnitPrice(winner);
+      const winnerDeclaredOk =
+        targetDeclaredValue === null ||
+        Math.abs(winner.sum - targetDeclaredValue) < 0.05;
+      if ((winnerTrap && !isUnitTrap) || (!winnerDeclaredOk && declaredOk)) {
+        winner = cand;
+      }
+    }
+  }
+
+  // Fallback if all unit columns matched unit-price footer when a computed strategy didn't match a declared value
+  if (
+    targetDeclaredValue === null &&
+    winner &&
+    winner.isUnitDirectFallback &&
+    strategies.some((s) => s.isUnitMultiplied && s.sum > 0)
+  ) {
+    const computedWinner = strategies.find((s) => s.isUnitMultiplied && s.sum > 0);
+    if (computedWinner) {
+      winner = computedWinner;
+      attempts++;
+    }
+  }
+
+  if (!winner) {
+    return {
+      chosenValues: itemRows.map((r) => r.origColVal),
+      chosenOrigValues: itemRows.map((r) => r.origColVal),
+      valueSource: 'Nessuna colonna importo',
+      verificationAttempts: attempts,
+      resolvedDeclaredValue: targetDeclaredValue,
+    };
+  }
+
+  return {
+    chosenValues: winner.values,
+    chosenOrigValues: winner.origValues,
+    valueSource: winner.label,
+    verificationAttempts: attempts,
+    resolvedDeclaredValue: targetDeclaredValue,
+  };
+}
 
 function parseOrderMatrix(
   rawRows: unknown[][],
@@ -1161,6 +2703,8 @@ function parseOrderMatrix(
   options?: {
     fileName?: string;
     workbookCustomerMeta?: {retailer: string; country: string};
+    workbook?: XLSX.WorkBook;
+    sheetName?: string;
   },
 ): {
   rows: OrderRow[];
@@ -1173,6 +2717,7 @@ function parseOrderMatrix(
     headerRowIdx,
     options?.fileName,
     options?.workbookCustomerMeta,
+    sheet,
   );
 
   const readCell = (rowIdx: number, colIdx: number, rowArr: unknown[]): unknown =>
@@ -1183,22 +2728,8 @@ function parseOrderMatrix(
         : null;
 
   const valueColIdx = findHeaderIndex(headers, [
-    'Extended Wholesale',
-    'Ext. Wholesale',
-    'Ext Wholesale',
-    'Net Extended Wholesale',
-    'Total Wholesale',
-    'Wholesale Total',
-    'Final Total Wholesale',
-    'Extended Price',
-    'Total Value',
-    'Total Amount',
-    'Value',
-    'Wholesale',
-    'Amount',
-    'Importo',
-    'Valore',
-    'Totale',
+    ...NET_EXTENDED_HEADERS,
+    ...EXTENDED_HEADERS,
   ]);
 
   const col = {
@@ -1243,30 +2774,21 @@ function parseOrderMatrix(
       'Pezzi',
     ]),
     value: valueColIdx,
-    origValue: findHeaderIndex(headers, [
-      'Original Ext. Wholesale',
-      'Original Extended Wholesale',
-      'Orig. Ext. Wholesale',
-      'Original Wholesale',
-      'Gross Wholesale',
-    ]),
+    origValue: findHeaderIndex(headers, GROSS_EXTENDED_HEADERS),
     unitPrice: findHeaderIndex(
       headers,
-      [
-        'Final Unit Cost',
-        'Unit Wholesale',
-        'Wholesale Price',
-        'Wholesale Cost',
-        'Unit Price',
-        'Net Price',
-        'Wholesale',
-        'Price',
-        'Prezzo',
-        'Prezzo Unitario',
-        'Costo',
-      ],
+      [...NET_UNIT_HEADERS, ...UNIT_HEADERS],
       valueColIdx >= 0 ? [valueColIdx] : [],
     ),
+    discount: findHeaderIndex(headers, [
+      'Discount',
+      'Item Discount',
+      'Line Discount',
+      'Discount %',
+      'Disc %',
+      'Disc',
+      'Sconto',
+    ]),
     retailer: findHeaderIndex(headers, [
       'Customer Name',
       'Customer Details',
@@ -1321,6 +2843,21 @@ function parseOrderMatrix(
       'Tg',
     ]),
     bulk: findHeaderIndex(headers, ['BULK', 'Bulk Qty', 'Bulk Units']),
+    retailPrice: findHeaderIndex(headers, [
+      'Extended Retail',
+      'Total Retail',
+      'Retail Total',
+      'Retail Value',
+      'Retail Price',
+      'Unit Retail',
+      'Retail',
+      'MSRP',
+      'RRP',
+      'Prezzo Retail',
+      'Prezzo Pubblico',
+      'Listino',
+    ]),
+    season: findHeaderIndex(headers, ['Season', 'Stagione', 'Collection', 'Collezione']),
   };
 
   // Detect horizontal size matrix columns (38/40 XS · 42/44 S · 46 M · 48 L · 50 XL + combined + footwear 34-49)
@@ -1334,12 +2871,49 @@ function parseOrderMatrix(
     }
   });
 
-  const rows: OrderRow[] = [];
-  const imageByStyleColor = new Map<string, string>();
-  const imageByStyle = new Map<string, string>();
-  let fileRows = 0;
-  let fileUnits = 0;
-  let fileValue = 0;
+  const excludedCols = new Set<number>();
+  [
+    col.image,
+    col.styleName,
+    col.styleNumber,
+    col.colorName,
+    col.colorCode,
+    col.units,
+    col.discount,
+    col.retailer,
+    col.category,
+    col.subcategory,
+    col.country,
+    col.styleTag,
+    col.drop,
+    col.macroAnalisi,
+    col.sottogruppo,
+    col.size,
+    col.bulk,
+    ...sizeCols.map((s) => s.idx),
+  ].forEach((idx) => {
+    if (idx >= 0) excludedCols.add(idx);
+  });
+
+  const colTiers = new Map<number, ValueColumnTier>();
+  const maxCols = Math.max(
+    headers.length,
+    ...rawRows.slice(headerRowIdx, headerRowIdx + 25).map((r) => (r ?? []).length),
+  );
+  for (let c = 0; c < maxCols; c++) {
+    const tier = classifyValueColumnTier(headers[c] ?? '', c, excludedCols);
+    if (tier) colTiers.set(c, tier);
+  }
+
+  const candidateItems: ParsedItemCandidateRow[] = [];
+  const footerSummaryRows: Array<{
+    rowIdx: number;
+    rowArr: unknown[];
+    label: string;
+    isGrandTotal: boolean;
+    isSubtotal: boolean;
+    isDiscount: boolean;
+  }> = [];
   let skippedZeroRows = 0;
 
   for (let i = headerRowIdx + 1; i < rawRows.length; i++) {
@@ -1361,13 +2935,45 @@ function parseOrderMatrix(
     const rawColorName = cleanStr(readCell(i, col.colorName, r));
     const rawColorCode = cleanStr(readCell(i, col.colorCode, r));
 
-    // Skip footer/summary rows (e.g. JOOR Excel Order "Total" row) and non-item blank rows
+    const matchedSummaryLabel =
+      [firstCell, rawStyleName, rawStyleCell, ...r.map((c) => cleanStr(c))].find(
+        (txt) => txt && SUMMARY_ROW_RE.test(txt),
+      ) ?? '';
+    const isSubtotalRow = Boolean(
+      matchedSummaryLabel && SUBTOTAL_ROW_RE.test(matchedSummaryLabel),
+    );
+    const isDiscountRow = Boolean(
+      matchedSummaryLabel && DISCOUNT_ROW_RE.test(matchedSummaryLabel),
+    );
+    const isGrandTotalRow = Boolean(
+      matchedSummaryLabel &&
+        !isSubtotalRow &&
+        !isDiscountRow &&
+        GRAND_TOTAL_ROW_RE.test(matchedSummaryLabel),
+    );
+
+    const isBlankItemIdentity =
+      !rawStyleName && !rawStyleCell && !rawColorName && !rawColorCode;
+
     if (
       SUMMARY_ROW_RE.test(firstCell) ||
       SUMMARY_ROW_RE.test(rawStyleName) ||
       SUMMARY_ROW_RE.test(rawStyleCell) ||
-      (!rawStyleName && !rawStyleCell && !rawColorName && !rawColorCode)
+      isSubtotalRow ||
+      isDiscountRow ||
+      isGrandTotalRow ||
+      isBlankItemIdentity
     ) {
+      if (isGrandTotalRow || isSubtotalRow || isDiscountRow) {
+        footerSummaryRows.push({
+          rowIdx: i,
+          rowArr: r,
+          label: matchedSummaryLabel,
+          isGrandTotal: isGrandTotalRow,
+          isSubtotal: isSubtotalRow,
+          isDiscount: isDiscountRow,
+        });
+      }
       continue;
     }
 
@@ -1395,51 +3001,116 @@ function parseOrderMatrix(
       sizeUnits = {[singleSize]: units};
     }
 
-    const rawValueCell = readCell(i, col.value, r);
-    const rawValue = col.value >= 0 ? parseNumericValue(rawValueCell) : 0;
-    const rawOrigValue =
-      col.origValue >= 0
-        ? parseNumericValue(readCell(i, col.origValue, r))
-        : 0;
-    const rawUnitPrice =
-      col.unitPrice >= 0
-        ? parseNumericValue(readCell(i, col.unitPrice, r))
-        : 0;
-    const hasValueText = col.value >= 0 && cleanStr(rawValueCell) !== '';
-    const fallbackValue =
-      rawOrigValue ||
-      (units > 0 && rawUnitPrice > 0 ? rawUnitPrice * units : 0);
-    const value =
-      hasValueText && (rawValue !== 0 || units === 0 || fallbackValue === 0)
-        ? rawValue
-        : fallbackValue || rawValue;
-    const origValue = rawOrigValue || value;
+    const origColVal =
+      col.origValue >= 0 ? parseNumericValue(readCell(i, col.origValue, r)) : 0;
+
+    // Only accept 0-unit rows when an explicit extended total column has a positive monetary amount
+    let hasPositiveExtendedValue = origColVal > 0;
+    if (!hasPositiveExtendedValue) {
+      for (const [cIdx, tier] of colTiers.entries()) {
+        if (tier === 'net_extended' || tier === 'extended' || tier === 'gross_extended') {
+          if (parseNumericValue(readCell(i, cIdx, r)) > 0) {
+            hasPositiveExtendedValue = true;
+            break;
+          }
+        }
+      }
+    }
 
     // Skip 0-unit catalog rows (common in JOOR Excel Order exports containing the full linesheet)
-    if (units <= 0 && value <= 0) {
+    if (units <= 0 && !hasPositiveExtendedValue) {
       skippedZeroRows++;
       continue;
     }
+
+    const rawDiscount =
+      col.discount >= 0 ? readCell(i, col.discount, r) : null;
+    const discountFrac = readCellDiscountFraction(
+      rawDiscount,
+      sheet,
+      i + rowOffset,
+      col.discount,
+    );
+
+    candidateItems.push({
+      rowIdx: i,
+      rowArr: r,
+      units,
+      sizeUnits,
+      rawStyleName,
+      rawStyleCell,
+      rawColorName,
+      rawColorCode,
+      origColVal,
+      discountFrac,
+    });
+  }
+
+  if (candidateItems.length === 0 && skippedZeroRows > 0) {
+    throw new Error(
+      'Nessun articolo ordinato trovato nel file (tutte le righe hanno 0 pezzi).',
+    );
+  }
+
+  const declaredSummary = extractWorkbookDeclaredSummary({
+    rawRows,
+    headerRowIdx,
+    footerSummaryRows,
+    colUnits: col.units,
+    colBulk: col.bulk,
+    sizeCols,
+    colTiers,
+    sheet,
+    rowOffset,
+    workbook: options?.workbook,
+    primarySheetName: options?.sheetName,
+  });
+
+  const verification = verifyAndSelectOrderValues({
+    itemRows: candidateItems,
+    headers,
+    colTiers,
+    colOrigValue: col.origValue,
+    colDiscount: col.discount,
+    declared: declaredSummary,
+    sheet,
+    rowOffset,
+  });
+
+  const rows: OrderRow[] = [];
+  const imageByStyleColor = new Map<string, string>();
+  const imageByStyle = new Map<string, string>();
+  let fileRows = 0;
+  let fileUnits = 0;
+  let fileValue = 0;
+
+  for (let idx = 0; idx < candidateItems.length; idx++) {
+    const item = candidateItems[idx];
+    const i = item.rowIdx;
+    const r = item.rowArr;
+    const units = item.units;
+    const value = verification.chosenValues[idx] ?? 0;
+    const origValue = verification.chosenOrigValues[idx] ?? value;
 
     fileRows++;
     fileUnits += units;
     fileValue += value;
 
     const [rawStyleStr = '', splitOrderColor = ''] =
-      rawStyleCell.split(/\|+|;\|+/);
+      item.rawStyleCell.split(/\|+|;\|+/);
     const styleNumber = normalizeDigits(rawStyleStr);
     const rawStyleNumber = normalizeAlphaNum(rawStyleStr);
-    const styleName = rawStyleName;
+    const styleName = item.rawStyleName;
 
     const colorFromCode =
       extractColorDigitsFromLabel(splitOrderColor) ||
-      extractColorDigitsFromLabel(rawColorCode);
-    const colorFromName = extractColorDigitsFromLabel(rawColorName);
+      extractColorDigitsFromLabel(item.rawColorCode);
+    const colorFromName = extractColorDigitsFromLabel(item.rawColorName);
     const colorDigits = colorFromCode || colorFromName;
     const altColorCode = colorFromName || colorFromCode;
     const displayColorName = pickDescriptiveColorLabel(
-      rawColorCode,
-      rawColorName,
+      item.rawColorCode,
+      item.rawColorName,
     ).replace(/\s+/g, ' ');
 
     const sheetRowIdx = i + rowOffset;
@@ -1448,9 +3119,9 @@ function parseOrderMatrix(
       ? extractUrlFromCell(sheet, sheetRowIdx, col.image, rawImageCell)
       : sanitizeImageUrl(rawImageCell);
     const truthImg = resolveTruthItemPhoto({
-      identifier: rawStyleCell.includes('|') ? rawStyleCell : undefined,
+      identifier: item.rawStyleCell.includes('|') ? item.rawStyleCell : undefined,
       idJoor: rawStyleStr,
-      foto: splitOrderColor || rawColorCode || rawColorName,
+      foto: splitOrderColor || item.rawColorCode || item.rawColorName,
       styleNumber,
       colorDigits,
       altColorCode,
@@ -1489,15 +3160,30 @@ function parseOrderMatrix(
     });
 
     const rawRowRetailer = cleanStr(readCell(i, col.retailer, r));
-    const rowRetailer =
-      rawRowRetailer && !NON_CUSTOMER_VALUE_RE.test(rawRowRetailer)
-        ? rawRowRetailer
-        : '';
+    const rowRetailer = sanitizeCustomerCandidate(rawRowRetailer);
     const rawRowCountry = cleanStr(readCell(i, col.country, r));
     const rowCountry =
       rawRowCountry && !NON_CUSTOMER_VALUE_RE.test(rawRowCountry)
         ? rawRowCountry
         : '';
+
+    let retailValue: number | undefined;
+    if (col.retailPrice >= 0) {
+      const rNum = parseNumericValue(readCell(i, col.retailPrice, r));
+      if (rNum > 0) {
+        const retailHdr = normalizeHeaderLabel(headers[col.retailPrice] ?? '');
+        const isExtendedRetail = /\b(?:total|totale|ext|extended|amount|value)\b/i.test(
+          retailHdr,
+        );
+        retailValue = isExtendedRetail ? rNum : units > 0 ? rNum * units : rNum;
+      }
+    }
+
+    const rowSeasonRaw =
+      col.season >= 0 ? cleanStr(readCell(i, col.season, r)) : '';
+    const fileSeasonMatch =
+      rowSeasonRaw ||
+      (options?.fileName?.match(/\b((?:FW|SS|AI|PE)\s*\d{2,4})\b/i)?.[1] ?? '');
 
     rows.push({
       styleNumber,
@@ -1519,14 +3205,10 @@ function parseOrderMatrix(
       drop: dropVal || undefined,
       macroAnalisi: resolvedMacro.macroAnalisi || undefined,
       sottogruppo: resolvedMacro.sottogruppo || undefined,
-      sizeUnits,
+      sizeUnits: item.sizeUnits,
+      retailValue,
+      season: fileSeasonMatch || undefined,
     });
-  }
-
-  if (rows.length === 0 && skippedZeroRows > 0) {
-    throw new Error(
-      'Nessun articolo ordinato trovato nel file (tutte le righe hanno 0 pezzi).',
-    );
   }
 
   // Backfill image across rows sharing the same Style Number + Color Name (or Style Number)
@@ -1541,6 +3223,38 @@ function parseOrderMatrix(
     }
   }
 
+  const declaredUnits = declaredSummary.declaredUnits;
+  const declaredValue = verification.resolvedDeclaredValue;
+
+  let declaredMatch: boolean | null = null;
+  if (declaredUnits !== null && declaredValue !== null) {
+    declaredMatch =
+      Math.abs(fileUnits - declaredUnits) < 0.001 &&
+      Math.abs(fileValue - declaredValue) < 0.05;
+  } else if (declaredValue !== null) {
+    declaredMatch = Math.abs(fileValue - declaredValue) < 0.05;
+  } else if (declaredUnits !== null) {
+    // Do NOT report full green verified status when monetary value wasn't declared in the document; flag mismatch if units fail
+    declaredMatch = Math.abs(fileUnits - declaredUnits) < 0.001 ? null : false;
+  }
+
+  const sourceFiles: SourceOrderFileStat[] | undefined = options?.fileName
+    ? [
+        {
+          fileName: options.fileName,
+          fileRows,
+          parsedRows: rows.length,
+          units: fileUnits,
+          value: fileValue,
+          declaredUnits,
+          declaredValue,
+          declaredMatch,
+          valueSource: verification.valueSource,
+          verificationAttempts: verification.verificationAttempts,
+        },
+      ]
+    : undefined;
+
   return {
     rows,
     stats: {
@@ -1548,6 +3262,7 @@ function parseOrderMatrix(
       parsedRows: rows.length,
       fileUnits,
       fileValue,
+      sourceFiles,
     },
   };
 }
@@ -1611,7 +3326,7 @@ export async function parseOrderXlsx(
     return parseOrderCsv(text, options);
   }
 
-  const wb = XLSX.read(buffer, {type: 'array'});
+  const wb = XLSX.read(buffer, {type: 'array', sheetStubs: true, cellFormula: true});
   const workbookCustomerMeta = extractCustomerDetailsFromWorkbook(wb);
   const sheetName = pickBestOrderSheetName(wb);
   const sheet = sheetName ? wb.Sheets[sheetName] : undefined;
@@ -1655,6 +3370,8 @@ export async function parseOrderXlsx(
     result = parseOrderMatrix(rawRows, sheet, embeddedByRow, rowOffset, {
       fileName: options?.fileName,
       workbookCustomerMeta,
+      workbook: wb,
+      sheetName,
     });
   } catch (err) {
     revokeUrlList(createdUrls);
@@ -1704,11 +3421,12 @@ const PDF_KNOWN_COLOR_START_RE =
 
 export function parseOrderPdfLines(
   lines: string[],
-  options?: {preserveBlobUrls?: boolean},
+  options?: {preserveBlobUrls?: boolean; fileName?: string},
 ): {
   rows: OrderRow[];
   stats: OrderStats;
 } {
+  const pdfFileName = options?.fileName;
   const rows: OrderRow[] = [];
   let fileRows = 0;
   let fileUnits = 0;
@@ -2007,11 +3725,28 @@ export function parseOrderPdfLines(
       parsedRows: rows.length,
       fileUnits,
       fileValue,
+      sourceFiles: pdfFileName
+        ? [
+            {
+              fileName: pdfFileName,
+              fileRows,
+              parsedRows: rows.length,
+              units: fileUnits,
+              value: fileValue,
+              declaredUnits: null,
+              declaredValue: null,
+              declaredMatch: null,
+            },
+          ]
+        : undefined,
     },
   };
 }
 
-export async function parseOrderPdf(buffer: ArrayBuffer): Promise<{
+export async function parseOrderPdf(
+  buffer: ArrayBuffer,
+  options?: {fileName?: string},
+): Promise<{
   rows: OrderRow[];
   stats: OrderStats;
 }> {
@@ -2072,7 +3807,10 @@ export async function parseOrderPdf(buffer: ArrayBuffer): Promise<{
     }
   }
 
-  const result = parseOrderPdfLines(allLines, {preserveBlobUrls: true});
+  const result = parseOrderPdfLines(allLines, {
+    preserveBlobUrls: true,
+    fileName: options?.fileName,
+  });
   if (result.rows.length === 0) {
     throw new Error('Nessuna riga stile/colore JOOR trovata nel PDF.');
   }
@@ -2097,12 +3835,167 @@ export async function parseOrderFile(
     return parseOrderCsv(await file.text(), parseOpts);
   }
   if (lower.endsWith('.pdf')) {
-    return parseOrderPdf(await file.arrayBuffer());
+    return parseOrderPdf(await file.arrayBuffer(), {fileName: file.name});
   }
   return parseOrderXlsx(await file.arrayBuffer(), parseOpts);
 }
 
-export async function parseOrderXlsBatch(files: File[]): Promise<{
+export async function extractOrderFileCustomerName(
+  file: File,
+  fallbackArchiveName?: string,
+): Promise<string> {
+  const lower = file.name.toLowerCase();
+  try {
+    if (lower.endsWith('.csv') || lower.endsWith('.txt') || lower.endsWith('.tsv')) {
+      const cleanedCsv = (await file.text()).replace(/^\uFEFF/, '');
+      const delimiter = detectCsvDelimiter(cleanedCsv);
+      const parsed = Papa.parse<unknown[]>(cleanedCsv, {
+        delimiter,
+        header: false,
+        skipEmptyLines: false,
+      });
+      const rawRows = parsed.data ?? [];
+      const headerRowIdx = findOrderHeaderRowIndex(rawRows);
+      const meta = extractOrderSheetMetadata(rawRows, headerRowIdx, file.name);
+      if (meta.retailer) return meta.retailer;
+      const headers = (rawRows[headerRowIdx] ?? []).map((h) => String(h ?? ''));
+      const retailerCol = findHeaderIndex(headers, [
+        'retailer',
+        'retailer name',
+        'customer',
+        'customer name',
+        'client',
+        'client name',
+        'cliente',
+        'ragione sociale',
+      ]);
+      if (retailerCol >= 0) {
+        for (let r = headerRowIdx + 1; r < Math.min(rawRows.length, headerRowIdx + 25); r++) {
+          const val = cleanStr((rawRows[r] ?? [])[retailerCol]);
+          if (isUsableCustomerValue(val)) return val;
+        }
+      }
+    } else if (lower.endsWith('.xls') || lower.endsWith('.xlsx')) {
+      const buffer = await file.arrayBuffer();
+      if (isPlainTextSpreadsheetBuffer(buffer)) {
+        const text = new TextDecoder('utf-8').decode(buffer).replace(/^\uFEFF/, '');
+        const delimiter = detectCsvDelimiter(text);
+        const parsed = Papa.parse<unknown[]>(text, {
+          delimiter,
+          header: false,
+          skipEmptyLines: false,
+        });
+        const rawRows = parsed.data ?? [];
+        const headerRowIdx = findOrderHeaderRowIndex(rawRows);
+        const meta = extractOrderSheetMetadata(rawRows, headerRowIdx, file.name);
+        if (meta.retailer) return meta.retailer;
+      } else {
+        const wb = XLSX.read(buffer, {type: 'array'});
+        const workbookCustomerMeta = extractCustomerDetailsFromWorkbook(wb);
+        if (workbookCustomerMeta.retailer) return workbookCustomerMeta.retailer;
+        const sheetName = pickBestOrderSheetName(wb);
+        const sheet = sheetName ? wb.Sheets[sheetName] : undefined;
+        if (sheet) {
+          const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+            header: 1,
+            defval: null,
+          });
+          const headerRowIdx = findOrderHeaderRowIndex(rawRows);
+          const meta = extractOrderSheetMetadata(
+            rawRows,
+            headerRowIdx,
+            file.name,
+            workbookCustomerMeta,
+            sheet,
+          );
+          if (meta.retailer) return meta.retailer;
+          const headers = (rawRows[headerRowIdx] ?? []).map((h) => String(h ?? ''));
+          const retailerCol = findHeaderIndex(headers, [
+            'retailer',
+            'retailer name',
+            'customer',
+            'customer name',
+            'client',
+            'client name',
+            'cliente',
+            'ragione sociale',
+          ]);
+          if (retailerCol >= 0) {
+            for (let r = headerRowIdx + 1; r < Math.min(rawRows.length, headerRowIdx + 25); r++) {
+              const val = cleanStr((rawRows[r] ?? [])[retailerCol]);
+              if (isUsableCustomerValue(val)) return val;
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore lightweight inspection failures; full parse handles errors explicitly
+  }
+
+  return (
+    extractRetailerFromFileName(file.name) ||
+    extractRetailerFromFileName(fallbackArchiveName) ||
+    ''
+  );
+}
+
+export interface OrderFilePreview {
+  customerName: string;
+  fileRows: number;
+  units: number;
+  value: number;
+  declaredUnits: number | null;
+  declaredValue: number | null;
+  declaredMatch: boolean | null;
+  valueSource?: string;
+  verificationAttempts?: number;
+  error?: string;
+}
+
+export async function inspectOrderFilePreview(
+  file: File,
+  fallbackArchiveName?: string,
+): Promise<OrderFilePreview> {
+  const customerName = await extractOrderFileCustomerName(file, fallbackArchiveName);
+  const tempBlobUrls: string[] = [];
+  try {
+    const parsed = await parseOrderFile(file, {
+      preserveBlobUrls: true,
+      blobUrlSink: tempBlobUrls,
+    });
+    const src = parsed.stats.sourceFiles?.[0];
+    return {
+      customerName,
+      fileRows: parsed.stats.parsedRows,
+      units: parsed.stats.fileUnits,
+      value: parsed.stats.fileValue,
+      declaredUnits: src?.declaredUnits ?? null,
+      declaredValue: src?.declaredValue ?? null,
+      declaredMatch: src?.declaredMatch ?? null,
+      valueSource: src?.valueSource,
+      verificationAttempts: src?.verificationAttempts,
+    };
+  } catch (err) {
+    return {
+      customerName,
+      fileRows: 0,
+      units: 0,
+      value: 0,
+      declaredUnits: null,
+      declaredValue: null,
+      declaredMatch: null,
+      error: err instanceof Error ? err.message : 'Formato non valido',
+    };
+  } finally {
+    revokeUrlList(tempBlobUrls);
+  }
+}
+
+export async function parseOrderXlsBatch(
+  files: File[],
+  options?: {customerName?: string; overrideCustomerName?: boolean},
+): Promise<{
   rows: OrderRow[];
   stats: OrderStats;
   fileCount: number;
@@ -2111,19 +4004,23 @@ export async function parseOrderXlsBatch(files: File[]): Promise<{
   if (!files.length) {
     throw new Error('Seleziona almeno un file ordine (.xls, .xlsx o .csv).');
   }
-  if (files.length > 4) {
-    throw new Error('Puoi caricare al massimo 4 file ordine alla volta.');
+  if (files.length > 6) {
+    throw new Error('Puoi caricare al massimo 6 file ordine alla volta.');
   }
 
   const batchBlobUrls: string[] = [];
   const mergedRows: OrderRow[] = [];
+  const sourceFiles: SourceOrderFileStat[] = [];
   const mergedStats: OrderStats = {
     fileRows: 0,
     parsedRows: 0,
     fileUnits: 0,
     fileValue: 0,
+    sourceFiles,
   };
   const retailerSet = new Set<string>();
+  const customCustomer = options?.customerName?.trim() || '';
+  const overrideCustomer = Boolean(options?.overrideCustomerName && customCustomer);
 
   try {
     for (const file of files) {
@@ -2141,14 +4038,35 @@ export async function parseOrderXlsBatch(files: File[]): Promise<{
         throw new Error(`${file.name}: nessuna riga ordine valida trovata.`);
       }
       for (const row of parsed.rows) {
-        mergedRows.push(row);
-        const r = row.retailer?.trim();
+        const currentR = row.retailer?.trim();
+        const effectiveRetailer = overrideCustomer
+          ? customCustomer
+          : currentR && currentR !== '—'
+            ? currentR
+            : customCustomer || row.retailer;
+        const nextRow =
+          effectiveRetailer !== row.retailer
+            ? {...row, retailer: effectiveRetailer}
+            : row;
+        mergedRows.push(nextRow);
+        const r = nextRow.retailer?.trim();
         if (r && r !== '—') retailerSet.add(r);
       }
       mergedStats.fileRows += parsed.stats.fileRows;
       mergedStats.parsedRows += parsed.stats.parsedRows;
       mergedStats.fileUnits += parsed.stats.fileUnits;
       mergedStats.fileValue += parsed.stats.fileValue;
+      if (parsed.stats.sourceFiles?.length) {
+        sourceFiles.push(...parsed.stats.sourceFiles);
+      } else {
+        sourceFiles.push({
+          fileName: file.name,
+          fileRows: parsed.stats.fileRows,
+          parsedRows: parsed.stats.parsedRows,
+          units: parsed.stats.fileUnits,
+          value: parsed.stats.fileValue,
+        });
+      }
     }
   } catch (err) {
     revokeUrlList(batchBlobUrls);
@@ -2232,13 +4150,107 @@ export async function parseSellOutSpreadsheet(
   }
 
   const mapping: SellOutColumnMap = {
-    category: guessSellOutColumn(headers, ['categoria', 'category', 'reparto', 'linea', 'specifica']),
-    modelFit: guessSellOutColumn(headers, ['modello', 'model', 'style name', 'style', 'vestibilità', 'vestibilita', 'fit', 'drop']),
+    category: guessSellOutColumn(headers, [
+      'categoria',
+      'category',
+      'macro analisi',
+      'macro',
+      'reparto',
+      'linea',
+      'specifica',
+      'sottogruppo',
+    ]),
+    modelFit: guessSellOutColumn(headers, [
+      'modello',
+      'model',
+      'style name',
+      'style number',
+      'style #',
+      'style',
+      'codice modello',
+      'articolo',
+      'sku',
+      'vestibilità',
+      'vestibilita',
+      'fit',
+      'drop',
+    ]),
     color: guessSellOutColumn(headers, ['colore', 'color', 'color code', 'color name', 'variante']),
     size: guessSellOutColumn(headers, ['taglia', 'size', 'tg']),
-    purchased: guessSellOutColumn(headers, ['acquistato', 'purchased', 'bought', 'ordinato', 'carico', 'qty bought', 'units']),
-    sold: guessSellOutColumn(headers, ['venduto', 'sold', 'sell out', 'sell-out', 'sales', 'qty sold']),
+    purchased: guessSellOutColumn(headers, [
+      'acquistato',
+      'comprati',
+      'comprato',
+      'purchased',
+      'bought',
+      'ordinato',
+      'carico',
+      'caricato',
+      'sell in',
+      'sell-in',
+      'sellin',
+      'qty bought',
+      'units',
+      'pezzi acquistati',
+    ]),
+    sold: guessSellOutColumn(headers, [
+      'venduto',
+      'venduti',
+      'sold',
+      'sell out',
+      'sell-out',
+      'sales',
+      'qty sold',
+      'pezzi venduti',
+    ]),
+    soldFullPrice: guessSellOutColumn(headers, [
+      'venduto prezzo pieno',
+      'venduto a prezzo pieno',
+      'venduto pp',
+      'prezzo pieno',
+      'full price sold',
+      'full-price sold',
+      'sold full price',
+      'fp sold',
+      'full price units',
+      'full price',
+    ]),
     stock: guessSellOutColumn(headers, ['giacenza', 'stock', 'inventory', 'on hand', 'residuo', 'remaining']),
+    retailPrice: guessSellOutColumn(headers, [
+      'prezzo retail',
+      'retail price',
+      'retail',
+      'prezzo vendita',
+      'prezzo pubblico',
+      'listino',
+      'msrp',
+      'rrp',
+      'pvp',
+    ]),
+    costPrice: guessSellOutColumn(headers, [
+      'prezzo acquisto',
+      'costo',
+      'cost',
+      'wholesale',
+      'unit cost',
+    ]),
+    season: guessSellOutColumn(headers, ['stagione', 'season', 'collezione']),
+    saleWeek: guessSellOutColumn(headers, [
+      'settimana esaurimento',
+      'settimana',
+      'week',
+      'weeks',
+      'settimane',
+    ]),
+    store: guessSellOutColumn(headers, [
+      'negozio',
+      'store',
+      'punto vendita',
+      'cluster',
+      'shop',
+      'retailer',
+      'cliente',
+    ]),
   };
 
   return {

@@ -48,7 +48,9 @@ import {toast} from 'sonner';
 import {
   exportProductManagerActiveTabPdf,
   exportProductManagerPdf,
+  exportRevisedOrderExcel,
 } from '../lib/exporters';
+import {computePmBlueprintReport} from '../lib/pmBlueprint';
 import {
   BENCHMARK_STORAGE_KEY,
   buildAuditOrdersFromCollection,
@@ -63,7 +65,7 @@ import {
   parseHistoricalCurveFile,
   runOrderAudit,
 } from '../lib/orderAudit';
-import {formatEuro, parseSellOutSpreadsheet} from '../lib/parsers';
+import {formatEuro, formatEuroExact, parseSellOutSpreadsheet} from '../lib/parsers';
 import {
   getSavedPmLang,
   PM_COPY,
@@ -83,12 +85,14 @@ import {
   type IdealCurveConfig,
   type MacroBlockId,
 } from '../lib/productManager';
+import {buildOrderReportReconciliation} from '../lib/analysis';
 import type {MacroAnalisiCategory} from '../lib/macroAnalisiDb';
 import type {
   AuditOrderRow,
   CollectionAnalysis,
   HistoricalBenchmarkState,
   OrderRow,
+  OrderStats,
   PmColorClass,
   RefRow,
   SellOutColumnMap,
@@ -111,6 +115,8 @@ export function ProductManagerModal({
   open,
   onOpenChange,
   orders,
+  allOrders,
+  orderStats,
   refRows,
   analysis,
   marketLabel,
@@ -118,6 +124,8 @@ export function ProductManagerModal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   orders: OrderRow[];
+  allOrders?: OrderRow[];
+  orderStats?: OrderStats | null;
   refRows: RefRow[];
   analysis: CollectionAnalysis;
   marketLabel: string;
@@ -180,6 +188,8 @@ export function ProductManagerModal({
     'all' | 'high' | 'medium' | 'iconic'
   >('all');
   const [cutPercent, setCutPercent] = useState(20);
+  const [showReconciliationDetails, setShowReconciliationDetails] =
+    useState(false);
 
   // Section D optional Sell-Out dataset & column mapper
   const sellOutInputRef = useRef<HTMLInputElement>(null);
@@ -358,8 +368,42 @@ export function ProductManagerModal({
   );
 
   const topBottomAnalysis = useMemo(
-    () => analyzeTopBottomRatio(orders, refRows, lang, analysis),
-    [orders, refRows, lang, analysis],
+    () => analyzeTopBottomRatio(orders, refRows, lang, analysis, sellOutRows),
+    [orders, refRows, lang, analysis, sellOutRows],
+  );
+
+  const fullSizeAnalysisForCheck = useMemo(
+    () =>
+      effectiveSpecFilter === 'all'
+        ? sizeAnalysis
+        : analyzeSizeCurve(orders, refRows, 'all', idealConfig, sellOutRows, lang),
+    [effectiveSpecFilter, sizeAnalysis, orders, refRows, idealConfig, sellOutRows, lang],
+  );
+
+  const liveReconciliation = useMemo(
+    () =>
+      buildOrderReportReconciliation({
+        orderStats,
+        allOrders: allOrders ?? orders,
+        scopeOrders: orders,
+        reportBUnits: topBottomAnalysis.totalOrderedUnits,
+        reportBValue: topBottomAnalysis.totalOrderedValue,
+        reportCUnits: colorAnalysis.totalUnits,
+        reportCValue: colorAnalysis.totalBudget,
+        reportAUnits: fullSizeAnalysisForCheck.totalUnits,
+        reportAValue: fullSizeAnalysisForCheck.totalValue,
+      }),
+    [
+      orderStats,
+      allOrders,
+      orders,
+      topBottomAnalysis.totalOrderedUnits,
+      topBottomAnalysis.totalOrderedValue,
+      colorAnalysis.totalUnits,
+      colorAnalysis.totalBudget,
+      fullSizeAnalysisForCheck.totalUnits,
+      fullSizeAnalysisForCheck.totalValue,
+    ],
   );
 
   const filteredTopBottomSkus = useMemo(() => {
@@ -972,52 +1016,19 @@ export function ProductManagerModal({
               className="whitespace-nowrap shrink-0"
               onClick={() => {
                 toast.info(t.pdfGeneratingToast);
-                const pdfLang: 'it' | 'en' =
-                  lang === 'ru' || lang === 'en' ? 'en' : 'it';
-                const pdfSizeAnalysis =
-                  lang === 'ru'
-                    ? analyzeSizeCurve(
-                        orders,
-                        refRows,
-                        effectiveSpecFilter,
-                        idealConfig,
-                        sellOutRows,
-                        'en',
-                      )
-                    : sizeAnalysis;
-                const pdfColorAnalysis =
-                  lang === 'ru'
-                    ? analyzeColorMatrix(
-                        orders,
-                        refRows,
-                        colorOverrides,
-                        sellOutRows,
-                        'en',
-                      )
-                    : colorAnalysis;
-                const pdfTopBottomAnalysis =
-                  lang === 'ru'
-                    ? analyzeTopBottomRatio(orders, refRows, 'en', analysis)
-                    : topBottomAnalysis;
-                const pdfTopBottomFilteredSkus =
-                  lang === 'ru'
-                    ? pdfTopBottomAnalysis.orderedSkus.filter((item) => {
-                        if (
-                          tbMacroFilter !== 'all' &&
-                          item.macroAnalisi !== tbMacroFilter
-                        ) {
-                          return false;
-                        }
-                        const q = tbSkuSearch.trim().toLowerCase();
-                        if (!q) return true;
-                        return (
-                          item.styleName.toLowerCase().includes(q) ||
-                          item.styleNumber.toLowerCase().includes(q) ||
-                          item.colorName.toLowerCase().includes(q) ||
-                          item.sottogruppo.toLowerCase().includes(q)
-                        );
-                      })
-                    : filteredTopBottomSkus;
+                const scopeUnits = orders.reduce((s, o) => s + o.units, 0);
+                const scopeCost = orders.reduce((s, o) => s + o.value, 0);
+                const pdfReconciliation = buildOrderReportReconciliation({
+                  orderStats,
+                  allOrders: allOrders ?? orders,
+                  scopeOrders: orders,
+                  reportBUnits: scopeUnits,
+                  reportBValue: scopeCost,
+                  reportCUnits: scopeUnits,
+                  reportCValue: scopeCost,
+                  reportAUnits: scopeUnits,
+                  reportAValue: scopeCost,
+                });
                 const retailerNames = Array.from(
                   new Set(
                     orders
@@ -1033,33 +1044,111 @@ export function ProductManagerModal({
                       : retailerNames.length > 3
                         ? `${retailerNames.slice(0, 2).join(' - ')} (+${retailerNames.length - 2})`
                         : '';
+                const blueprint = computePmBlueprintReport({
+                  orders,
+                  refRows,
+                  sellOutRows,
+                  colorOverrides,
+                  orderStats,
+                  reconciliation: pdfReconciliation,
+                  marketLabel,
+                  sellOutFileName: activeSellOut?.fileName ?? null,
+                  lang,
+                });
                 exportProductManagerPdf({
                   marketLabel,
                   retailerName,
-                  sizeAnalysis: pdfSizeAnalysis,
-                  topBottomAnalysis: pdfTopBottomAnalysis,
-                  colorAnalysis: pdfColorAnalysis,
+                  orders,
+                  refRows,
+                  sellOutRows,
+                  colorOverrides,
+                  blueprint,
                   sellOutFileName: activeSellOut?.fileName ?? null,
-                  lang: pdfLang,
-                  selectedSpecLabel: activeSpecOption.label,
-                  idealConfig,
-                  filteredTopBottomSkus: pdfTopBottomFilteredSkus,
-                  tbMacroFilter,
-                  tbSkuSearch,
-                  colorViewMode,
-                  colorClassFilter,
-                  colorSearch,
-                  clusterChartMetric,
-                  clusterChartColorMode,
-                  selectedColorCluster,
-                }).catch((err) => {
-                  console.error(err);
-                  toast.error(t.pdfErrorToast);
-                });
+                  lang,
+                  reconciliation: pdfReconciliation,
+                  orderStats,
+                })
+                  .then(({filename, reconciliation}) => {
+                    if (!reconciliation) return;
+                    const uStr = reconciliation.reportBUnits.toLocaleString(numLocale);
+                    const vStr = formatEuro(reconciliation.reportBValue);
+                    if (reconciliation.exactMatchAll) {
+                      toast.success(
+                        t.reconciliation.exportSuccessToast(filename, uStr, vStr),
+                      );
+                    } else if (
+                      reconciliation.isMarketFiltered &&
+                      reconciliation.exactMatchScopeVsReport
+                    ) {
+                      toast.warning(
+                        t.reconciliation.exportScopeToast(
+                          filename,
+                          uStr,
+                          vStr,
+                          reconciliation.attachedUnits.toLocaleString(numLocale),
+                          formatEuro(reconciliation.attachedValue),
+                        ),
+                      );
+                    } else {
+                      toast.warning(
+                        t.reconciliation.exportMismatchToast(filename, uStr, vStr),
+                      );
+                    }
+                  })
+                  .catch((err) => {
+                    console.error(err);
+                    toast.error(t.pdfErrorToast);
+                  });
               }}
             >
               <FileDown className="h-3.5 w-3.5" />
               {t.exportPdfBtn}
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="whitespace-nowrap shrink-0"
+              onClick={() => {
+                toast.info(t.excelGeneratingToast);
+                const retailerNames = Array.from(
+                  new Set(
+                    orders
+                      .map((o) => o.retailer?.trim())
+                      .filter((r): r is string => Boolean(r && r !== '—')),
+                  ),
+                ).sort((a, b) => a.localeCompare(b));
+                const retailerName =
+                  retailerNames.length === 1
+                    ? retailerNames[0]
+                    : retailerNames.length > 1 && retailerNames.length <= 3
+                      ? retailerNames.join(' - ')
+                      : retailerNames.length > 3
+                        ? `${retailerNames.slice(0, 2).join(' - ')} (+${retailerNames.length - 2})`
+                        : '';
+                exportRevisedOrderExcel({
+                  marketLabel,
+                  retailerName,
+                  orders,
+                  refRows,
+                  sellOutRows,
+                  colorOverrides,
+                  sellOutFileName: activeSellOut?.fileName ?? null,
+                  lang,
+                  orderStats,
+                  reconciliation: liveReconciliation,
+                })
+                  .then(({filename}) => {
+                    toast.success(t.excelSuccessToast(filename));
+                  })
+                  .catch((err) => {
+                    console.error(err);
+                    toast.error(t.excelErrorToast);
+                  });
+              }}
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {t.exportRevisedExcelBtn}
             </Button>
 
             <Button
@@ -1102,7 +1191,13 @@ export function ProductManagerModal({
                     : depthAnalysis;
                 const pdfTopBottomAnalysis =
                   lang === 'ru'
-                    ? analyzeTopBottomRatio(orders, refRows, 'en', analysis)
+                    ? analyzeTopBottomRatio(
+                        orders,
+                        refRows,
+                        'en',
+                        analysis,
+                        sellOutRows,
+                      )
                     : topBottomAnalysis;
                 const pdfTopBottomFilteredSkus =
                   lang === 'ru'
@@ -1248,7 +1343,7 @@ export function ProductManagerModal({
               </div>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-8">
               {(
                 [
                   ['category', t.mapperFields.category],
@@ -1257,13 +1352,14 @@ export function ProductManagerModal({
                   ['size', t.mapperFields.size],
                   ['purchased', t.mapperFields.purchased],
                   ['sold', t.mapperFields.sold],
+                  ['soldFullPrice', t.mapperFields.soldFullPrice],
                   ['stock', t.mapperFields.stock],
                 ] as const
               ).map(([field, label]) => (
                 <label key={field} className="block text-xs">
                   <span className="eyebrow block mb-1">{label}</span>
                   <select
-                    value={pendingMap[field]}
+                    value={pendingMap[field] ?? ''}
                     onChange={(e) =>
                       setPendingMap((prev) =>
                         prev ? {...prev, [field]: e.target.value} : prev,
@@ -1281,6 +1377,9 @@ export function ProductManagerModal({
                 </label>
               ))}
             </div>
+            <p className="mt-2.5 text-[11px] text-muted-foreground">
+              {t.mapperFullPriceHint}
+            </p>
           </section>
         )}
 
@@ -1342,6 +1441,252 @@ export function ProductManagerModal({
               )}
             </p>
           </div>
+        </section>
+
+        {/* Live Totals Integrity Check: Attached Files vs Exported Report */}
+        <section
+          aria-label={t.reconciliation.title}
+          className={cn(
+            'mt-4 border px-4 py-3 text-xs',
+            liveReconciliation.exactMatchAll
+              ? 'border-emerald-300 bg-emerald-50/50'
+              : liveReconciliation.isMarketFiltered &&
+                  liveReconciliation.exactMatchScopeVsReport
+                ? 'border-amber-300 bg-amber-50/60'
+                : 'border-red-300 bg-red-50/60',
+          )}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {liveReconciliation.exactMatchAll ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+              ) : (
+                <AlertTriangle
+                  className={cn(
+                    'h-4 w-4 shrink-0',
+                    liveReconciliation.isMarketFiltered &&
+                      liveReconciliation.exactMatchScopeVsReport
+                      ? 'text-amber-700'
+                      : 'text-red-700',
+                  )}
+                />
+              )}
+              <span className="font-semibold text-[#1B2A4A]">
+                {t.reconciliation.title}
+              </span>
+              <span
+                className={cn(
+                  'border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider',
+                  liveReconciliation.exactMatchAll
+                    ? 'border-emerald-400 bg-white/80 text-emerald-800'
+                    : liveReconciliation.isMarketFiltered &&
+                        liveReconciliation.exactMatchScopeVsReport
+                      ? 'border-amber-400 bg-white/80 text-amber-800'
+                      : 'border-red-400 bg-white/80 text-red-800',
+                )}
+              >
+                {liveReconciliation.exactMatchAll
+                  ? t.reconciliation.identicalBadge
+                  : liveReconciliation.isMarketFiltered &&
+                      liveReconciliation.exactMatchScopeVsReport
+                    ? t.reconciliation.scopeIdenticalBadge
+                    : t.reconciliation.mismatchBadge}
+              </span>
+            </div>
+
+            {liveReconciliation.sourceFiles.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowReconciliationDetails((v) => !v)}
+                className="no-print inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[#1B2A4A] underline underline-offset-2 hover:text-[#9E7C38]"
+              >
+                {showReconciliationDetails ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                {showReconciliationDetails
+                  ? t.reconciliation.hideDetails
+                  : `${t.reconciliation.showDetails} (${liveReconciliation.sourceFiles.length})`}
+              </button>
+            )}
+          </div>
+
+          <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
+            <div className="border border-border/70 bg-white/80 px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                {t.reconciliation.attachedLabel(
+                  liveReconciliation.attachedFilesCount,
+                )}
+              </p>
+              <p className="mt-0.5 font-semibold text-[#1B2A4A]">
+                {liveReconciliation.attachedUnits.toLocaleString(numLocale)}{' '}
+                {pcsUnit} · {formatEuroExact(liveReconciliation.attachedValue)}
+              </p>
+            </div>
+            <div className="border border-border/70 bg-white/80 px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                {t.reconciliation.reportBLabel}
+              </p>
+              <p className="mt-0.5 font-semibold text-[#1B2A4A]">
+                {liveReconciliation.reportBUnits.toLocaleString(numLocale)}{' '}
+                {pcsUnit} · {formatEuro(liveReconciliation.reportBValue)}
+              </p>
+            </div>
+            <div className="border border-border/70 bg-white/80 px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                {t.reconciliation.reportALabel}
+              </p>
+              <p className="mt-0.5 font-semibold text-[#1B2A4A]">
+                {(
+                  liveReconciliation.reportAUnits +
+                  liveReconciliation.reportAExcludedAccessoriesUnits
+                ).toLocaleString(numLocale)}{' '}
+                {pcsUnit} ·{' '}
+                {formatEuro(
+                  liveReconciliation.reportAValue +
+                    liveReconciliation.reportAExcludedAccessoriesValue,
+                )}
+              </p>
+              {liveReconciliation.reportAExcludedAccessoriesUnits > 0 && (
+                <p className="text-[10px] text-muted-foreground">
+                  {t.reconciliation.accessoriesNote(
+                    liveReconciliation.reportAExcludedAccessoriesUnits.toLocaleString(
+                      numLocale,
+                    ),
+                    formatEuro(
+                      liveReconciliation.reportAExcludedAccessoriesValue,
+                    ),
+                  )}
+                </p>
+              )}
+            </div>
+            <div className="border border-border/70 bg-white/80 px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                {t.reconciliation.reportCLabel}
+              </p>
+              <p className="mt-0.5 font-semibold text-[#1B2A4A]">
+                {liveReconciliation.reportCUnits.toLocaleString(numLocale)}{' '}
+                {pcsUnit} · {formatEuro(liveReconciliation.reportCValue)}
+              </p>
+            </div>
+          </div>
+
+          {liveReconciliation.isMarketFiltered && (
+            <p className="mt-2 text-[11px] text-amber-900">
+              {t.reconciliation.marketWarning(
+                liveReconciliation.attachedUnits.toLocaleString(numLocale),
+                formatEuro(liveReconciliation.attachedValue),
+                liveReconciliation.scopeOrdersUnits.toLocaleString(numLocale),
+                formatEuro(liveReconciliation.scopeOrdersValue),
+              )}
+            </p>
+          )}
+          {liveReconciliation.declaredMismatchFiles.length > 0 && (
+            <p className="mt-1 text-[11px] text-red-800">
+              {t.reconciliation.declaredWarning(
+                liveReconciliation.declaredMismatchFiles,
+              )}
+            </p>
+          )}
+
+          {showReconciliationDetails &&
+            liveReconciliation.sourceFiles.length > 0 && (
+              <div className="mt-3 overflow-x-auto border border-border bg-white">
+                <table className="w-full text-xs tabular-nums">
+                  <thead>
+                    <tr className="border-b border-border bg-[#FBF9F5] text-left text-[11px] text-muted-foreground">
+                      <th className="px-3 py-1.5 font-medium">
+                        {t.reconciliation.colFile}
+                      </th>
+                      <th className="px-3 py-1.5 text-right font-medium">
+                        {t.reconciliation.colRows}
+                      </th>
+                      <th className="px-3 py-1.5 text-right font-medium">
+                        {t.reconciliation.colUnits}
+                      </th>
+                      <th className="px-3 py-1.5 text-right font-medium">
+                        {t.reconciliation.colValue}
+                      </th>
+                      <th className="px-3 py-1.5 text-right font-medium">
+                        {t.reconciliation.colDeclared}
+                      </th>
+                      <th className="px-3 py-1.5 text-right font-medium">
+                        {t.reconciliation.colStatus}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {liveReconciliation.sourceFiles.map((sf, idx) => (
+                      <tr
+                        key={`${sf.fileName}-${idx}`}
+                        className="border-b border-border/60"
+                      >
+                        <td className="px-3 py-1.5 font-medium text-foreground">
+                          {sf.fileName}
+                        </td>
+                        <td className="px-3 py-1.5 text-right">{sf.parsedRows}</td>
+                        <td className="px-3 py-1.5 text-right font-medium">
+                          {sf.units.toLocaleString(numLocale)}
+                        </td>
+                        <td className="px-3 py-1.5 text-right font-medium">
+                          {formatEuroExact(sf.value)}
+                        </td>
+                        <td className="px-3 py-1.5 text-right text-muted-foreground">
+                          {sf.declaredUnits !== null &&
+                          sf.declaredUnits !== undefined
+                            ? `${sf.declaredUnits.toLocaleString(numLocale)} ${pcsUnit}${sf.declaredValue !== null && sf.declaredValue !== undefined ? ` · ${formatEuroExact(sf.declaredValue)}` : ''}`
+                            : sf.declaredValue !== null &&
+                                sf.declaredValue !== undefined
+                              ? formatEuroExact(sf.declaredValue)
+                              : t.reconciliation.declaredNa}
+                        </td>
+                        <td
+                          className={cn(
+                            'px-3 py-1.5 text-right font-medium',
+                            sf.declaredMatch === false
+                              ? 'text-red-700'
+                              : sf.declaredMatch === true
+                                ? 'text-emerald-700'
+                                : 'text-muted-foreground',
+                          )}
+                        >
+                          {sf.declaredMatch === false
+                            ? t.reconciliation.declaredMismatch
+                            : sf.declaredMatch === true
+                              ? t.reconciliation.declaredOk
+                              : 'OK'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A]">
+                      <td className="px-3 py-2">
+                        {t.reconciliation.totalRow} (
+                        {liveReconciliation.sourceFiles.length})
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {liveReconciliation.sourceFiles.reduce(
+                          (s, sf) => s + sf.parsedRows,
+                          0,
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {liveReconciliation.attachedUnits.toLocaleString(
+                          numLocale,
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {formatEuroExact(liveReconciliation.attachedValue)}
+                      </td>
+                      <td className="px-3 py-2 text-right" />
+                      <td className="px-3 py-2 text-right">100%</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
         </section>
 
         {/* Tab Navigation */}
@@ -1732,6 +2077,58 @@ export function ProductManagerModal({
                     );
                   })}
                 </tbody>
+                {sizeAnalysis.points.length > 0 && (() => {
+                  const sumActualPct = sizeAnalysis.points.reduce(
+                    (s, p) => s + p.actualPct,
+                    0,
+                  );
+                  const sumIdealPct = sizeAnalysis.points.reduce(
+                    (s, p) => s + p.idealPct,
+                    0,
+                  );
+                  const sumSellOutPct = sizeAnalysis.hasSellOutBenchmark
+                    ? sizeAnalysis.points.reduce(
+                        (s, p) => s + (p.sellOutPct ?? 0),
+                        0,
+                      )
+                    : null;
+                  const sumBenchPct = sizeAnalysis.points.reduce(
+                    (s, p) => s + p.activeBenchmarkPct,
+                    0,
+                  );
+                  const netDeltaPct = Number(
+                    (sumActualPct - sumBenchPct).toFixed(1),
+                  );
+                  return (
+                    <tfoot>
+                      <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                        <td className="py-2.5 pr-4">
+                          {lang === 'en' ? 'TOTAL' : lang === 'ru' ? 'ИТОГО' : 'TOTALE'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          {sizeAnalysis.totalUnits.toLocaleString(numLocale)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          {sumActualPct.toFixed(1)}%
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          {sumIdealPct.toFixed(1)}%
+                        </td>
+                        {sizeAnalysis.hasSellOutBenchmark && (
+                          <td className="py-2.5 px-3 text-right text-emerald-800">
+                            {sumSellOutPct !== null
+                              ? `${sumSellOutPct.toFixed(1)}%`
+                              : '—'}
+                          </td>
+                        )}
+                        <td className="py-2.5 pl-3 text-right">
+                          {netDeltaPct > 0 ? '+' : ''}
+                          {netDeltaPct.toFixed(1)} pt
+                        </td>
+                      </tr>
+                    </tfoot>
+                  );
+                })()}
               </table>
             </div>
           </section>
@@ -2081,10 +2478,18 @@ export function ProductManagerModal({
                           </p>
                         </div>
                         <p className="text-xs font-medium text-muted-foreground tabular-nums">
-                          {topBottomAnalysis.totalOrderedSkus} /{' '}
-                          {topBottomAnalysis.catalogTotalSkus} SKU
+                          {topBottomAnalysis.totalOrderedSkus} SKU
+                          {topBottomAnalysis.hasSellOutData
+                            ? ` · Sell-Out PP ${topBottomAnalysis.totalSellOutFullPricePct.toFixed(1)}%`
+                            : ''}
                         </p>
                       </div>
+
+                      {!topBottomAnalysis.hasSellOutData && (
+                        <div className="mb-3 border border-amber-300 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
+                          {t.secTB.sellOutMissingHint}
+                        </div>
+                      )}
 
                       <div className="h-[310px] w-full">
                         <ResponsiveContainer width="100%" height={310}>
@@ -2106,14 +2511,32 @@ export function ProductManagerModal({
                               tick={{fontSize: 11, fill: CHARCOAL}}
                             />
                             <Tooltip
-                              formatter={(value: unknown, name: unknown) => [
-                                `${Number(value ?? 0).toFixed(1)}%`,
-                                String(name ?? ''),
-                              ]}
-                              contentStyle={{
-                                backgroundColor: '#FDFCF9',
-                                border: '1px solid #D9CFC0',
-                                fontSize: '12px',
+                              content={({active, payload}) => {
+                                if (!active || !payload || payload.length === 0) {
+                                  return null;
+                                }
+                                const item = payload[0].payload as (typeof topBottomAnalysis.macroBreakdown)[number];
+                                return (
+                                  <div className="border border-[#D9CFC0] bg-[#FDFCF9] p-3 text-xs shadow-sm tabular-nums">
+                                    <p className="font-semibold text-[#1B2A4A]">
+                                      {item.label}
+                                    </p>
+                                    <p className="mt-1 text-[#1B2A4A]">
+                                      {t.secTB.seriesOrderPct}:{' '}
+                                      <strong>{item.orderSkuPct.toFixed(1)}%</strong> ({item.orderSkus} SKU)
+                                    </p>
+                                    <p className="mt-0.5 text-[#4A6741]">
+                                      {t.secTB.seriesSellOutFullPricePct}:{' '}
+                                      {item.sellOutPurchased > 0 ? (
+                                        <strong>
+                                          {item.sellOutFullPricePct.toFixed(1)}% ({item.sellOutFullPriceSold}/{item.sellOutPurchased} {pcsUnit})
+                                        </strong>
+                                      ) : (
+                                        <span>—</span>
+                                      )}
+                                    </p>
+                                  </div>
+                                );
                               }}
                             />
                             <Legend wrapperStyle={{fontSize: '12px'}} />
@@ -2125,14 +2548,25 @@ export function ProductManagerModal({
                               radius={[2, 2, 0, 0]}
                             />
                             <Bar
-                              dataKey="catalogSharePct"
-                              name={t.secTB.seriesCatalogPct}
-                              fill={CAMEL}
+                              dataKey="sellOutFullPricePct"
+                              name={t.secTB.seriesSellOutFullPricePct}
+                              fill={SAGE}
                               barSize={24}
                               radius={[2, 2, 0, 0]}
                             />
                           </BarChart>
                         </ResponsiveContainer>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t-2 border-[#B68D4C] bg-[#EDE3D2] px-3.5 py-2 text-xs font-semibold text-[#1B2A4A] tabular-nums">
+                        <span>{lang === 'en' ? 'TOTAL' : 'TOTALE'}</span>
+                        <span>
+                          {t.secTB.seriesOrderPct}: 100.0% ({topBottomAnalysis.totalOrderedSkus} SKU) ·{' '}
+                          {t.secTB.seriesSellOutFullPricePct}:{' '}
+                          {topBottomAnalysis.hasSellOutData
+                            ? `${topBottomAnalysis.totalSellOutFullPricePct.toFixed(1)}% (${topBottomAnalysis.totalSellOutFullPriceSold.toLocaleString(numLocale)}/${topBottomAnalysis.totalSellOutPurchased.toLocaleString(numLocale)} ${pcsUnit})`
+                            : '—'}
+                        </span>
                       </div>
                     </div>
 
@@ -2296,6 +2730,37 @@ export function ProductManagerModal({
                                 </div>
                               </div>
                             ))}
+                            {panel.list.length > 0 && (() => {
+                              const sgOrdSkus = panel.list.reduce(
+                                (s, sg) => s + sg.orderSkus,
+                                0,
+                              );
+                              const sgCatSkus = panel.list.reduce(
+                                (s, sg) => s + sg.catalogSkus,
+                                0,
+                              );
+                              const sgUnits = panel.list.reduce(
+                                (s, sg) => s + sg.orderUnits,
+                                0,
+                              );
+                              const sgShare = panel.list.reduce(
+                                (s, sg) => s + sg.shareInsideMacroPct,
+                                0,
+                              );
+                              return (
+                                <div className="flex items-center justify-between gap-2 border-t-2 border-[#B68D4C] bg-[#EDE3D2] px-3 py-2 text-xs font-semibold text-[#1B2A4A] tabular-nums">
+                                  <span>
+                                    {lang === 'en' ? 'TOTAL' : 'TOTALE'}{' '}
+                                    {panel.title}
+                                  </span>
+                                  <span>
+                                    {sgOrdSkus} / {sgCatSkus} SKU ·{' '}
+                                    {sgUnits.toLocaleString(numLocale)}{' '}
+                                    {pcsUnit} · {sgShare.toFixed(1)}%
+                                  </span>
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
                       ))}
@@ -2342,6 +2807,9 @@ export function ProductManagerModal({
                           <th className="py-2 px-3 text-right font-medium">
                             {t.secTB.colAvgDepth}
                           </th>
+                          <th className="py-2 px-3 text-right font-medium">
+                            {t.secTB.colSellOutFullPrice}
+                          </th>
                           <th className="py-2 pl-3 text-right font-medium">
                             {t.secTB.colValue}
                           </th>
@@ -2386,6 +2854,11 @@ export function ProductManagerModal({
                               <td className="py-2 px-3 text-right">
                                 {row.avgUnitsPerSku.toFixed(1)}
                               </td>
+                              <td className="py-2 px-3 text-right font-medium text-[#4A6741]">
+                                {row.sellOutPurchased > 0
+                                  ? `${row.sellOutFullPricePct.toFixed(1)}% (${row.sellOutFullPriceSold}/${row.sellOutPurchased})`
+                                  : '—'}
+                              </td>
                               <td className="py-2 pl-3 text-right font-medium">
                                 {formatEuro(row.orderValue)}
                               </td>
@@ -2393,6 +2866,82 @@ export function ProductManagerModal({
                           );
                         })}
                       </tbody>
+                      {topBottomAnalysis.macroBreakdown.length > 0 && (() => {
+                        const rows = topBottomAnalysis.macroBreakdown;
+                        const sumOrdSkus = rows.reduce(
+                          (s, r) => s + r.orderSkus,
+                          0,
+                        );
+                        const sumOrdSkuPct = rows.reduce(
+                          (s, r) => s + r.orderSkuPct,
+                          0,
+                        );
+                        const sumCatSkus = rows.reduce(
+                          (s, r) => s + r.catalogSkus,
+                          0,
+                        );
+                        const sumCatSharePct = rows.reduce(
+                          (s, r) => s + r.catalogSharePct,
+                          0,
+                        );
+                        const totalCov =
+                          sumCatSkus > 0 ? (sumOrdSkus / sumCatSkus) * 100 : 0;
+                        const sumStyles = rows.reduce(
+                          (s, r) => s + r.orderStyles,
+                          0,
+                        );
+                        const sumUnits = rows.reduce(
+                          (s, r) => s + r.orderUnits,
+                          0,
+                        );
+                        const avgDepth =
+                          sumOrdSkus > 0 ? sumUnits / sumOrdSkus : 0;
+                        const sumValue = rows.reduce(
+                          (s, r) => s + r.orderValue,
+                          0,
+                        );
+                        return (
+                          <tfoot>
+                            <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                              <td className="py-2.5 pr-3">
+                                {lang === 'en' ? 'TOTAL' : lang === 'ru' ? 'ИТОГО' : 'TOTALE'}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                {sumOrdSkus}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                {sumOrdSkuPct.toFixed(1)}%
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                {sumCatSkus}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                {sumCatSharePct.toFixed(1)}%
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-[#9E7C38]">
+                                {totalCov.toFixed(1)}%
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                {sumStyles}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                {sumUnits.toLocaleString(numLocale)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                {avgDepth.toFixed(1)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-[#4A6741]">
+                                {topBottomAnalysis.hasSellOutData
+                                  ? `${topBottomAnalysis.totalSellOutFullPricePct.toFixed(1)}% (${topBottomAnalysis.totalSellOutFullPriceSold}/${topBottomAnalysis.totalSellOutPurchased})`
+                                  : '—'}
+                              </td>
+                              <td className="py-2.5 pl-3 text-right">
+                                {formatEuro(sumValue)}
+                              </td>
+                            </tr>
+                          </tfoot>
+                        );
+                      })()}
                     </table>
                   </div>
 
@@ -2541,6 +3090,38 @@ export function ProductManagerModal({
                                 </tr>
                               ))}
                             </tbody>
+                            <tfoot>
+                              <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                                <td colSpan={4} className="py-2.5 pr-3">
+                                  {lang === 'en'
+                                    ? `TOTAL (${filteredTopBottomSkus.length} SKUs)`
+                                    : lang === 'ru'
+                                      ? `ИТОГО (${filteredTopBottomSkus.length} SKU)`
+                                      : `TOTALE (${filteredTopBottomSkus.length} SKU)`}
+                                </td>
+                                <td className="py-2.5 px-2 text-right">
+                                  {filteredTopBottomSkus
+                                    .reduce((s, i) => s + i.units, 0)
+                                    .toLocaleString(numLocale)}
+                                </td>
+                                <td className="py-2.5 px-2 text-right">
+                                  {formatEuro(
+                                    filteredTopBottomSkus.reduce(
+                                      (s, i) => s + i.value,
+                                      0,
+                                    ),
+                                  )}
+                                </td>
+                                <td className="py-2.5 pl-2 text-[11px] whitespace-nowrap">
+                                  {
+                                    filteredTopBottomSkus.filter(
+                                      (i) => i.catalogMatched,
+                                    ).length
+                                  }
+                                  /{filteredTopBottomSkus.length} match
+                                </td>
+                              </tr>
+                            </tfoot>
                           </table>
                         )}
                       </div>
@@ -3043,173 +3624,290 @@ export function ProductManagerModal({
               </div>
             </div>
 
-            {/* Donut + Stacked Bar */}
-            <div className="grid gap-6 lg:grid-cols-12">
-              <div className="border border-border bg-card p-5 lg:col-span-5">
-                <h2 className="font-display text-2xl text-[#1B2A4A]">
-                  {t.secB.donutTitle}
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  {t.secB.donutSub(
-                    formatEuro(colorAnalysis.textileBudget),
-                    colorAnalysis.textileUnits.toLocaleString(numLocale),
-                  )}
-                </p>
-
-                {colorAnalysis.textileBudget <= 0 ? (
-                  <p className="py-20 text-center text-xs text-muted-foreground">
-                    {t.secB.donutEmpty}
+            {/* Donut Textile Split Card */}
+            <div className="border border-border bg-card p-5">
+              <div className="grid gap-6 md:grid-cols-12 md:items-center">
+                <div className="md:col-span-5">
+                  <h2 className="font-display text-2xl text-[#1B2A4A]">
+                    {t.secB.donutTitle}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {t.secB.donutSub(
+                      formatEuro(colorAnalysis.textileBudget),
+                      colorAnalysis.textileUnits.toLocaleString(numLocale),
+                    )}
                   </p>
-                ) : (
-                  <div className="mt-2 h-[260px] w-full">
-                    <ResponsiveContainer width="100%" height={260}>
-                      <PieChart>
-                        <Pie
-                          data={donutData}
-                          dataKey="value"
-                          nameKey="name"
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={62}
-                          outerRadius={95}
-                          paddingAngle={2}
-                        >
-                          {donutData.map((entry) => (
-                            <Cell key={entry.name} fill={entry.fill} />
-                          ))}
-                        </Pie>
-                        <Tooltip
-                          formatter={(val: unknown) => formatEuro(Number(val ?? 0))}
-                          contentStyle={{
-                            backgroundColor: '#FDFCF9',
-                            border: '1px solid #D9CFC0',
-                            fontSize: '12px',
-                          }}
-                        />
-                        <Legend wrapperStyle={{fontSize: '12px'}} />
-                      </PieChart>
-                    </ResponsiveContainer>
+                  <div className="mt-4 grid grid-cols-2 gap-3 border-t border-border pt-3 text-xs tabular-nums">
+                    <div>
+                      <p className="text-muted-foreground">
+                        {t.secB.standardBlocksSub}
+                      </p>
+                      <p className="font-semibold text-[#1B2A4A]">
+                        {formatEuro(colorAnalysis.carryOverBudget)} ·{' '}
+                        {colorAnalysis.carryOverUnits.toLocaleString(numLocale)}{' '}
+                        {pcsUnit}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">
+                        {t.secB.fashionBlocksSub}
+                      </p>
+                      <p className="font-semibold text-[#9E7C38]">
+                        {formatEuro(colorAnalysis.fashionBudget)} ·{' '}
+                        {colorAnalysis.fashionUnits.toLocaleString(numLocale)}{' '}
+                        {pcsUnit}
+                      </p>
+                    </div>
                   </div>
-                )}
+                </div>
 
-                <div className="mt-2 grid grid-cols-2 gap-3 border-t border-border pt-3 text-xs tabular-nums">
-                  <div>
-                    <p className="text-muted-foreground">
-                      {t.secB.standardBlocksSub}
+                <div className="md:col-span-7">
+                  {colorAnalysis.textileBudget <= 0 ? (
+                    <p className="py-10 text-center text-xs text-muted-foreground">
+                      {t.secB.donutEmpty}
                     </p>
-                    <p className="font-semibold text-[#1B2A4A]">
-                      {formatEuro(colorAnalysis.carryOverBudget)} ·{' '}
-                      {colorAnalysis.carryOverUnits.toLocaleString(numLocale)}{' '}
-                      {pcsUnit}
+                  ) : (
+                    <div className="h-[220px] w-full">
+                      <ResponsiveContainer width="100%" height={220}>
+                        <PieChart>
+                          <Pie
+                            data={donutData}
+                            dataKey="value"
+                            nameKey="name"
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={52}
+                            outerRadius={82}
+                            paddingAngle={2}
+                          >
+                            {donutData.map((entry) => (
+                              <Cell key={entry.name} fill={entry.fill} />
+                            ))}
+                          </Pie>
+                          <Tooltip
+                            formatter={(val: unknown) =>
+                              formatEuro(Number(val ?? 0))
+                            }
+                            contentStyle={{
+                              backgroundColor: '#FDFCF9',
+                              border: '1px solid #D9CFC0',
+                              fontSize: '12px',
+                            }}
+                          />
+                          <Legend wrapperStyle={{fontSize: '12px'}} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Side-by-Side: Budget per Macro-Blocco + Venduto a Prezzo Pieno per Macro-Blocco (%) */}
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="border border-border bg-card p-5 flex flex-col justify-between">
+                <div>
+                  <h2 className="font-display text-2xl text-[#1B2A4A]">
+                    {colorViewMode === 'blocks'
+                      ? t.secB.stackedTitleBlocks
+                      : t.secB.stackedTitleCodes}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {colorViewMode === 'blocks'
+                      ? t.secB.stackedSubBlocks
+                      : t.secB.stackedSubCodes}
+                  </p>
+
+                  {(colorViewMode === 'blocks'
+                    ? colorAnalysis.stackedByBlock
+                    : colorAnalysis.stackedByGroup
+                  ).length === 0 ? (
+                    <p className="py-24 text-center text-xs text-muted-foreground">
+                      {t.secB.stackedEmpty}
                     </p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground">
-                      {t.secB.fashionBlocksSub}
-                    </p>
-                    <p className="font-semibold text-[#9E7C38]">
-                      {formatEuro(colorAnalysis.fashionBudget)} ·{' '}
-                      {colorAnalysis.fashionUnits.toLocaleString(numLocale)}{' '}
-                      {pcsUnit}
-                    </p>
-                  </div>
+                  ) : (
+                    <div className="mt-2 h-[300px] w-full">
+                      <ResponsiveContainer width="100%" height={300}>
+                        <BarChart
+                          key={colorViewMode}
+                          data={
+                            colorViewMode === 'blocks'
+                              ? colorAnalysis.stackedByBlock
+                              : colorAnalysis.stackedByGroup
+                          }
+                          margin={{top: 12, right: 12, left: 4, bottom: 10}}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E5DDD0" />
+                          <XAxis
+                            dataKey="group"
+                            interval={0}
+                            tick={{fontSize: 10, fill: CHARCOAL}}
+                          />
+                          <YAxis
+                            tickFormatter={(v) => `€${Math.round(v / 1000)}k`}
+                            tick={{fontSize: 11, fill: CHARCOAL}}
+                          />
+                          <Tooltip
+                            formatter={(val: unknown, name: unknown) => [
+                              formatEuro(Number(val ?? 0)),
+                              String(name ?? ''),
+                            ]}
+                            contentStyle={{
+                              backgroundColor: '#FDFCF9',
+                              border: '1px solid #D9CFC0',
+                              fontSize: '12px',
+                            }}
+                          />
+                          {colorViewMode === 'codes' && (
+                            <Legend wrapperStyle={{fontSize: '12px'}} />
+                          )}
+                          <Bar
+                            dataKey="carryOverBudget"
+                            name={`${t.secB.standardLabel} (€)`}
+                            stackId="budget"
+                            fill={NAVY}
+                          >
+                            {colorViewMode === 'blocks' &&
+                              colorAnalysis.stackedByBlock.map((entry) => (
+                                <Cell
+                                  key={`co-${entry.blockId}`}
+                                  fill={entry.swatchHex}
+                                  stroke="#A89F91"
+                                  strokeWidth={0.6}
+                                />
+                              ))}
+                          </Bar>
+                          <Bar
+                            dataKey="fashionBudget"
+                            name={`${t.secB.fashionLabel} (€)`}
+                            stackId="budget"
+                            fill={CAMEL}
+                          >
+                            {colorViewMode === 'blocks' &&
+                              colorAnalysis.stackedByBlock.map((entry) => (
+                                <Cell
+                                  key={`fa-${entry.blockId}`}
+                                  fill={entry.swatchHex}
+                                  stroke="#A89F91"
+                                  strokeWidth={0.6}
+                                  fillOpacity={
+                                    entry.carryOverBudget > 0 ? 0.72 : 1
+                                  }
+                                />
+                              ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t-2 border-[#B68D4C] bg-[#EDE3D2] px-3.5 py-2 text-xs font-semibold text-[#1B2A4A] tabular-nums">
+                  <span>{lang === 'en' ? 'TOTAL TEXTILE' : 'TOTALE TESSILE'}</span>
+                  <span>
+                    {formatEuro(colorAnalysis.textileBudget)} ·{' '}
+                    {colorAnalysis.textileUnits.toLocaleString(numLocale)}{' '}
+                    {pcsUnit}
+                  </span>
                 </div>
               </div>
 
-              <div className="border border-border bg-card p-5 lg:col-span-7">
-                <h2 className="font-display text-2xl text-[#1B2A4A]">
-                  {colorViewMode === 'blocks'
-                    ? t.secB.stackedTitleBlocks
-                    : t.secB.stackedTitleCodes}
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  {colorViewMode === 'blocks'
-                    ? t.secB.stackedSubBlocks
-                    : t.secB.stackedSubCodes}
-                </p>
-
-                {(colorViewMode === 'blocks'
-                  ? colorAnalysis.stackedByBlock
-                  : colorAnalysis.stackedByGroup
-                ).length === 0 ? (
-                  <p className="py-24 text-center text-xs text-muted-foreground">
-                    {t.secB.stackedEmpty}
+              <div className="border border-border bg-card p-5 flex flex-col justify-between">
+                <div>
+                  <h2 className="font-display text-2xl text-[#1B2A4A]">
+                    {t.secB.sellOutBlockTitle}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {t.secB.sellOutBlockSub}
                   </p>
-                ) : (
-                  <div className="mt-2 h-[300px] w-full">
-                    <ResponsiveContainer width="100%" height={300}>
-                      <BarChart
-                        key={colorViewMode}
-                        data={
-                          colorViewMode === 'blocks'
-                            ? colorAnalysis.stackedByBlock
-                            : colorAnalysis.stackedByGroup
-                        }
-                        margin={{top: 12, right: 16, left: 4, bottom: 10}}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#E5DDD0" />
-                        <XAxis
-                          dataKey="group"
-                          interval={0}
-                          tick={{fontSize: 10.5, fill: CHARCOAL}}
-                        />
-                        <YAxis
-                          tickFormatter={(v) => `€${Math.round(v / 1000)}k`}
-                          tick={{fontSize: 11, fill: CHARCOAL}}
-                        />
-                        <Tooltip
-                          formatter={(val: unknown, name: unknown) => [
-                            formatEuro(Number(val ?? 0)),
-                            String(name ?? ''),
-                          ]}
-                          contentStyle={{
-                            backgroundColor: '#FDFCF9',
-                            border: '1px solid #D9CFC0',
-                            fontSize: '12px',
-                          }}
-                        />
-                        {colorViewMode === 'codes' && (
-                          <Legend wrapperStyle={{fontSize: '12px'}} />
-                        )}
-                        <Bar
-                          dataKey="carryOverBudget"
-                          name={`${t.secB.standardLabel} (€)`}
-                          stackId="budget"
-                          fill={NAVY}
+
+                  {!colorAnalysis.hasSellOutData ||
+                  colorAnalysis.sellOutByBlock.length === 0 ? (
+                    <div className="my-12 border border-dashed border-border bg-background/60 p-8 text-center text-xs text-muted-foreground">
+                      {t.secB.sellOutBlockEmpty}
+                    </div>
+                  ) : (
+                    <div className="mt-2 h-[300px] w-full">
+                      <ResponsiveContainer width="100%" height={300}>
+                        <BarChart
+                          data={colorAnalysis.sellOutByBlock}
+                          margin={{top: 12, right: 12, left: -4, bottom: 10}}
                         >
-                          {colorViewMode === 'blocks' &&
-                            colorAnalysis.stackedByBlock.map((entry) => (
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E5DDD0" />
+                          <XAxis
+                            dataKey="group"
+                            interval={0}
+                            tick={{fontSize: 10, fill: CHARCOAL}}
+                          />
+                          <YAxis
+                            domain={[0, 100]}
+                            tickFormatter={(v) => `${v}%`}
+                            tick={{fontSize: 11, fill: CHARCOAL}}
+                          />
+                          <Tooltip
+                            content={({active, payload}) => {
+                              if (!active || !payload || payload.length === 0) {
+                                return null;
+                              }
+                              const item = payload[0].payload as (typeof colorAnalysis.sellOutByBlock)[number];
+                              return (
+                                <div className="border border-[#D9CFC0] bg-[#FDFCF9] p-3 text-xs shadow-sm tabular-nums">
+                                  <div className="flex items-center gap-2 font-semibold text-[#1B2A4A]">
+                                    <span
+                                      className="h-3 w-3 shrink-0 border border-black/20"
+                                      style={{backgroundColor: item.swatchHex}}
+                                    />
+                                    <span>{item.title}</span>
+                                  </div>
+                                  <p className="mt-1.5 font-semibold text-[#4A6741]">
+                                    {item.sellOutPct.toFixed(1)}%
+                                  </p>
+                                  <p className="mt-0.5 text-muted-foreground">
+                                    {t.secB.sellOutSoldLabel}{' '}
+                                    <strong className="text-foreground">
+                                      {item.soldFullPrice.toLocaleString(numLocale)} {pcsUnit}
+                                    </strong>
+                                  </p>
+                                  <p className="text-muted-foreground">
+                                    {t.secB.sellOutPurchasedLabel}{' '}
+                                    <strong className="text-foreground">
+                                      {item.purchased.toLocaleString(numLocale)} {pcsUnit}
+                                    </strong>
+                                  </p>
+                                </div>
+                              );
+                            }}
+                          />
+                          <Bar
+                            dataKey="sellOutPct"
+                            name={t.secB.colSellOutFullPrice}
+                            radius={[2, 2, 0, 0]}
+                            maxBarSize={42}
+                          >
+                            {colorAnalysis.sellOutByBlock.map((entry) => (
                               <Cell
-                                key={`co-${entry.blockId}`}
+                                key={`so-${entry.blockId}`}
                                 fill={entry.swatchHex}
                                 stroke="#A89F91"
-                                strokeWidth={0.6}
+                                strokeWidth={0.75}
                               />
                             ))}
-                        </Bar>
-                        <Bar
-                          dataKey="fashionBudget"
-                          name={`${t.secB.fashionLabel} (€)`}
-                          stackId="budget"
-                          fill={CAMEL}
-                        >
-                          {colorViewMode === 'blocks' &&
-                            colorAnalysis.stackedByBlock.map((entry) => (
-                              <Cell
-                                key={`fa-${entry.blockId}`}
-                                fill={entry.swatchHex}
-                                stroke="#A89F91"
-                                strokeWidth={0.6}
-                                fillOpacity={
-                                  entry.carryOverBudget > 0 ? 0.72 : 1
-                                }
-                              />
-                            ))}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                )}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t-2 border-[#B68D4C] bg-[#EDE3D2] px-3.5 py-2 text-xs font-semibold text-[#1B2A4A] tabular-nums">
+                  <span>{lang === 'en' ? 'TOTAL FULL-PRICE' : 'TOTALE PREZZO PIENO'}</span>
+                  <span>
+                    {colorAnalysis.hasSellOutData &&
+                    colorAnalysis.totalSellOutFullPricePct !== null
+                      ? `${colorAnalysis.totalSellOutFullPricePct.toFixed(1)}% (${colorAnalysis.totalSellOutSoldFullPrice.toLocaleString(numLocale)}/${colorAnalysis.totalSellOutPurchased.toLocaleString(numLocale)} ${pcsUnit})`
+                      : '—'}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -3437,6 +4135,39 @@ export function ProductManagerModal({
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
+                  {clusteredColorChartData.length > 0 && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t-2 border-[#B68D4C] bg-[#EDE3D2] px-3.5 py-2 text-xs font-semibold text-[#1B2A4A] tabular-nums">
+                      <span>
+                        {lang === 'en'
+                          ? `TOTAL DISTRIBUTION (${clusteredColorChartData.length} variants)`
+                          : `TOTALE DISTRIBUZIONE (${clusteredColorChartData.length} varianti)`}
+                      </span>
+                      <span>
+                        {clusteredColorChartData
+                          .reduce((s, e) => s + e.units, 0)
+                          .toLocaleString(numLocale)}{' '}
+                        {pcsUnit} ·{' '}
+                        {formatEuro(
+                          clusteredColorChartData.reduce(
+                            (s, e) => s + e.value,
+                            0,
+                          ),
+                        )}{' '}
+                        (
+                        {clusteredColorChartData
+                          .reduce(
+                            (s, e) =>
+                              s +
+                              (e.classification === 'metal'
+                                ? 0
+                                : e.budgetSharePct),
+                            0,
+                          )
+                          .toFixed(1)}
+                        %)
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -3524,9 +4255,14 @@ export function ProductManagerModal({
                         <th className="py-2 px-3 text-right font-medium">
                           {t.secB.colWholesale}
                         </th>
-                        <th className="py-2 pl-3 text-right font-medium">
+                        <th className="py-2 px-3 text-right font-medium">
                           {t.secB.colTextilePct}
                         </th>
+                        {colorAnalysis.hasSellOutData && (
+                          <th className="py-2 pl-3 text-right font-medium">
+                            {t.secB.colSellOutFullPrice}
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -3670,11 +4406,21 @@ export function ProductManagerModal({
                                   ? t.secB.exclShort
                                   : `${block.budgetSharePct.toFixed(1)}%`}
                               </td>
+                              {colorAnalysis.hasSellOutData && (
+                                <td className="py-2.5 pl-3 text-right font-medium text-[#4A6741] tabular-nums">
+                                  {block.sellOutFullPricePct !== null
+                                    ? `${block.sellOutFullPricePct.toFixed(1)}% (${block.sellOutSoldFullPrice}/${block.sellOutPurchased})`
+                                    : '—'}
+                                </td>
+                              )}
                             </tr>
 
                             {isExpanded && hasChildren && (
                               <tr className="border-b border-border bg-background/80">
-                                <td colSpan={7} className="px-6 py-3">
+                                <td
+                                  colSpan={colorAnalysis.hasSellOutData ? 8 : 7}
+                                  className="px-6 py-3"
+                                >
                                   <table className="w-full text-xs">
                                     <thead>
                                       <tr className="border-b border-border/70 text-left text-[11px] text-muted-foreground">
@@ -3824,6 +4570,58 @@ export function ProductManagerModal({
                                         );
                                       })}
                                     </tbody>
+                                    {block.entries.length > 0 && (
+                                      <tfoot>
+                                        <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                                          <td colSpan={3} className="py-2 pr-3">
+                                            {lang === 'en'
+                                              ? `BLOCK TOTAL (${block.entries.length})`
+                                              : lang === 'ru'
+                                                ? `ИТОГО БЛОК (${block.entries.length})`
+                                                : `TOTALE BLOCCO (${block.entries.length})`}
+                                          </td>
+                                          <td className="py-2 px-2 text-right">
+                                            {block.entries.reduce(
+                                              (s, r) => s + r.skuCount,
+                                              0,
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-2 text-right">
+                                            {block.entries
+                                              .reduce((s, r) => s + r.units, 0)
+                                              .toLocaleString(numLocale)}
+                                          </td>
+                                          <td className="py-2 px-2 text-right">
+                                            {formatEuro(
+                                              block.entries.reduce(
+                                                (s, r) => s + r.value,
+                                                0,
+                                              ),
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-2 text-right">
+                                            {block.isMetalBlock
+                                              ? t.secB.exclShort
+                                              : `${block.entries
+                                                  .reduce(
+                                                    (s, r) =>
+                                                      s +
+                                                      (r.classification ===
+                                                      'metal'
+                                                        ? 0
+                                                        : r.budgetSharePct),
+                                                    0,
+                                                  )
+                                                  .toFixed(1)}%`}
+                                          </td>
+                                          {activeSellOut && (
+                                            <td className="py-2 pl-2 text-right">
+                                              —
+                                            </td>
+                                          )}
+                                        </tr>
+                                      </tfoot>
+                                    )}
                                   </table>
                                 </td>
                               </tr>
@@ -3832,6 +4630,55 @@ export function ProductManagerModal({
                         );
                       })}
                     </tbody>
+                    {filteredBlocks.length > 0 && (
+                      <tfoot>
+                        <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                          <td colSpan={2} className="py-2.5 pr-3">
+                            {lang === 'en'
+                              ? `TOTAL (${filteredBlocks.length} blocks)`
+                              : lang === 'ru'
+                                ? `ИТОГО (${filteredBlocks.length} блоков)`
+                                : `TOTALE (${filteredBlocks.length} blocchi)`}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {filteredBlocks.reduce(
+                              (s, b) => s + b.colorCount,
+                              0,
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {filteredBlocks.reduce((s, b) => s + b.skuCount, 0)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {filteredBlocks
+                              .reduce((s, b) => s + b.units, 0)
+                              .toLocaleString(numLocale)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {formatEuro(
+                              filteredBlocks.reduce((s, b) => s + b.value, 0),
+                            )}
+                          </td>
+                          <td className="py-2.5 pl-3 text-right">
+                            {filteredBlocks
+                              .reduce(
+                                (s, b) =>
+                                  s + (b.isMetalBlock ? 0 : b.budgetSharePct),
+                                0,
+                              )
+                              .toFixed(1)}
+                            %
+                          </td>
+                          {colorAnalysis.hasSellOutData && (
+                            <td className="py-2.5 pl-3 text-right text-[#4A6741]">
+                              {colorAnalysis.totalSellOutFullPricePct !== null
+                                ? `${colorAnalysis.totalSellOutFullPricePct.toFixed(1)}% (${colorAnalysis.totalSellOutSoldFullPrice}/${colorAnalysis.totalSellOutPurchased})`
+                                : '—'}
+                            </td>
+                          )}
+                        </tr>
+                      </tfoot>
+                    )}
                   </table>
                 </div>
               ) : (
@@ -3984,6 +4831,48 @@ export function ProductManagerModal({
                         );
                       })}
                     </tbody>
+                    {filteredColors.length > 0 && (
+                      <tfoot>
+                        <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                          <td colSpan={3} className="py-2.5 pr-3">
+                            {lang === 'en'
+                              ? `TOTAL (${filteredColors.length} colors)`
+                              : lang === 'ru'
+                                ? `ИТОГО (${filteredColors.length} цветов)`
+                                : `TOTALE (${filteredColors.length} colori)`}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {filteredColors.reduce((s, r) => s + r.skuCount, 0)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {filteredColors
+                              .reduce((s, r) => s + r.units, 0)
+                              .toLocaleString(numLocale)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {formatEuro(
+                              filteredColors.reduce((s, r) => s + r.value, 0),
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {filteredColors
+                              .reduce(
+                                (s, r) =>
+                                  s +
+                                  (r.classification === 'metal'
+                                    ? 0
+                                    : r.budgetSharePct),
+                                0,
+                              )
+                              .toFixed(1)}
+                            %
+                          </td>
+                          {activeSellOut && (
+                            <td className="py-2.5 pl-3 text-right">—</td>
+                          )}
+                        </tr>
+                      </tfoot>
+                    )}
                   </table>
                 </div>
               )}
@@ -4387,6 +5276,71 @@ export function ProductManagerModal({
                       );
                     })}
                   </tbody>
+                  {filteredSkus.length > 0 && (() => {
+                    const sumVariants = filteredSkus.reduce(
+                      (s, k) => s + k.optionVariants,
+                      0,
+                    );
+                    const sumUnits = filteredSkus.reduce(
+                      (s, k) => s + k.units,
+                      0,
+                    );
+                    const sum46 = filteredSkus.reduce(
+                      (s, k) => s + k.size46Qty,
+                      0,
+                    );
+                    const sum48 = filteredSkus.reduce(
+                      (s, k) => s + k.size48Qty,
+                      0,
+                    );
+                    const avgDepth =
+                      filteredSkus.reduce((s, k) => s + k.avgDepthPerSize, 0) /
+                      filteredSkus.length;
+                    const sumValue = filteredSkus.reduce(
+                      (s, k) => s + k.value,
+                      0,
+                    );
+                    const highCnt = filteredSkus.filter(
+                      (k) => k.risk === 'high',
+                    ).length;
+                    const medCnt = filteredSkus.filter(
+                      (k) => k.risk === 'medium',
+                    ).length;
+                    return (
+                      <tfoot>
+                        <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                          <td colSpan={2} className="py-2.5 pr-3">
+                            {lang === 'en'
+                              ? `TOTAL (${filteredSkus.length} SKUs)`
+                              : lang === 'ru'
+                                ? `ИТОГО (${filteredSkus.length} SKU)`
+                                : `TOTALE (${filteredSkus.length} SKU)`}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {sumVariants}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {sumUnits.toLocaleString(numLocale)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {Math.round(sum46)} / {Math.round(sum48)} {pcsUnit}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {avgDepth.toFixed(1)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {formatEuro(sumValue)}
+                          </td>
+                          {activeSellOut && (
+                            <td className="py-2.5 px-3 text-right">—</td>
+                          )}
+                          <td className="py-2.5 pl-3 text-[11px]">
+                            {highCnt} high · {medCnt} med
+                          </td>
+                        </tr>
+                      </tfoot>
+                    );
+                  })()}
                 </table>
                 {filteredSkus.length > 120 && (
                   <p className="mt-3 text-center text-xs text-muted-foreground">
@@ -4832,6 +5786,51 @@ export function ProductManagerModal({
                               </tr>
                             ))}
                           </tbody>
+                          <tfoot>
+                            <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                              <td className="py-2.5 pr-3">
+                                {lang === 'en'
+                                  ? `TOTAL (${auditAnalysis.storeList.length} stores)`
+                                  : `TOTALE (${auditAnalysis.storeList.length} negozi)`}
+                              </td>
+                              {auditAnalysis.categoryList.map((cat) => {
+                                const cells = auditAnalysis.matrixCells.filter(
+                                  (c) => c.categoriaMerceologica === cat,
+                                );
+                                if (cells.length === 0) {
+                                  return (
+                                    <td
+                                      key={`tot-${cat}`}
+                                      className="py-2.5 px-2 text-center text-muted-foreground"
+                                    >
+                                      —
+                                    </td>
+                                  );
+                                }
+                                const sumUnits = cells.reduce(
+                                  (s, c) => s + c.orderUnits,
+                                  0,
+                                );
+                                const avgScore =
+                                  cells.reduce(
+                                    (s, c) => s + c.alignmentScore,
+                                    0,
+                                  ) / cells.length;
+                                return (
+                                  <td
+                                    key={`tot-${cat}`}
+                                    className="py-2.5 px-1.5 text-center"
+                                  >
+                                    <p>{avgScore.toFixed(0)}%</p>
+                                    <p className="text-[10px] font-normal">
+                                      {sumUnits.toLocaleString(numLocale)}{' '}
+                                      {pcsUnit}
+                                    </p>
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          </tfoot>
                         </table>
                       </div>
                     )}
@@ -5257,6 +6256,57 @@ export function ProductManagerModal({
                         );
                       })}
                     </tbody>
+                    {filteredAuditRows.length > 0 && (() => {
+                      const sumSellIn = filteredAuditRows.reduce(
+                        (s, r) => s + (r.hasHistoricalRow ? r.sellInStorico : 0),
+                        0,
+                      );
+                      const sumOrdQty = filteredAuditRows.reduce(
+                        (s, r) => s + r.quantitaOrdineCaricato,
+                        0,
+                      );
+                      const sumDelta = filteredAuditRows.reduce(
+                        (s, r) => s + r.deltaPezzi,
+                        0,
+                      );
+                      const overCnt = filteredAuditRows.filter(
+                        (r) => r.status === 'sovra_ordinato',
+                      ).length;
+                      const underCnt = filteredAuditRows.filter(
+                        (r) => r.status === 'sotto_ordinato',
+                      ).length;
+                      const okCnt = filteredAuditRows.filter(
+                        (r) => r.status === 'allineato',
+                      ).length;
+                      return (
+                        <tfoot>
+                          <tr className="border-t-2 border-[#B68D4C] bg-[#EDE3D2] font-semibold text-[#1B2A4A] tabular-nums">
+                            <td colSpan={4} className="py-2.5 pr-2">
+                              {lang === 'en'
+                                ? `TOTAL (${filteredAuditRows.length} rows)`
+                                : lang === 'ru'
+                                  ? `ИТОГО (${filteredAuditRows.length} строк)`
+                                  : `TOTALE (${filteredAuditRows.length} righe)`}
+                            </td>
+                            <td className="py-2.5 px-2 text-right">
+                              {sumSellIn.toLocaleString(numLocale)}
+                            </td>
+                            <td colSpan={4} className="py-2.5 px-2" />
+                            <td className="py-2.5 px-2 text-right">
+                              {sumOrdQty.toLocaleString(numLocale)}
+                            </td>
+                            <td className="py-2.5 px-2 text-right">—</td>
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                              {sumDelta > 0 ? '+' : ''}
+                              {sumDelta} {pcsUnit}
+                            </td>
+                            <td className="py-2.5 pl-2 text-[11px] whitespace-nowrap">
+                              {overCnt} sovra · {underCnt} sotto · {okCnt} ok
+                            </td>
+                          </tr>
+                        </tfoot>
+                      );
+                    })()}
                   </table>
                   {filteredAuditRows.length > 160 && (
                     <p className="mt-3 text-center text-xs text-muted-foreground">

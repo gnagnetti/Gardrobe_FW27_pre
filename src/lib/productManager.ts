@@ -257,6 +257,9 @@ export interface MacroBlockSummary {
   fashionBudget: number;
   carryOverUnits: number;
   fashionUnits: number;
+  sellOutPurchased: number;
+  sellOutSoldFullPrice: number;
+  sellOutFullPricePct: number | null;
   entries: ColorMatrixEntry[];
 }
 
@@ -298,7 +301,23 @@ export interface ColorMatrixAnalysis {
     fashionBudget: number;
     carryOverUnits: number;
     fashionUnits: number;
+    sellOutPurchased: number;
+    sellOutSoldFullPrice: number;
+    sellOutFullPricePct: number | null;
   }>;
+  sellOutByBlock: Array<{
+    blockId: MacroBlockId;
+    group: string;
+    title: string;
+    swatchHex: string;
+    purchased: number;
+    soldFullPrice: number;
+    sellOutPct: number;
+  }>;
+  hasSellOutData: boolean;
+  totalSellOutPurchased: number;
+  totalSellOutSoldFullPrice: number;
+  totalSellOutFullPricePct: number | null;
   stackedByGroup: Array<{
     group: string;
     carryOverBudget: number;
@@ -682,12 +701,44 @@ export function extractSellOutRows(dataset: SellOutParsedDataset | null): SellOu
     const color = mapping.color ? cleanStr(r[mapping.color]) : '';
     const size = mapping.size ? cleanStr(r[mapping.size]) : '';
     const purchased = mapping.purchased ? parseNumericValue(r[mapping.purchased]) : 0;
-    const sold = mapping.sold ? parseNumericValue(r[mapping.sold]) : 0;
+    const rawSold = mapping.sold ? parseNumericValue(r[mapping.sold]) : 0;
+    const rawFullPrice = mapping.soldFullPrice
+      ? parseNumericValue(r[mapping.soldFullPrice])
+      : rawSold;
+    const sold = mapping.sold ? rawSold : rawFullPrice;
+    const soldFullPrice = mapping.soldFullPrice ? rawFullPrice : sold;
     const stock = mapping.stock ? parseNumericValue(r[mapping.stock]) : 0;
-    if (!category && !modelFit && !color && !size && purchased === 0 && sold === 0) {
+    const retailPrice = mapping.retailPrice ? parseNumericValue(r[mapping.retailPrice]) : 0;
+    const costPrice = mapping.costPrice ? parseNumericValue(r[mapping.costPrice]) : 0;
+    const season = mapping.season ? cleanStr(r[mapping.season]) : '';
+    const saleWeek = mapping.saleWeek ? parseNumericValue(r[mapping.saleWeek]) : 0;
+    const store = mapping.store ? cleanStr(r[mapping.store]) : '';
+    if (
+      !category &&
+      !modelFit &&
+      !color &&
+      !size &&
+      purchased === 0 &&
+      sold === 0 &&
+      soldFullPrice === 0
+    ) {
       continue;
     }
-    out.push({category, modelFit, color, size, purchased, sold, stock});
+    out.push({
+      category,
+      modelFit,
+      color,
+      size,
+      purchased,
+      sold,
+      soldFullPrice,
+      stock,
+      retailPrice: retailPrice > 0 ? retailPrice : undefined,
+      costPrice: costPrice > 0 ? costPrice : undefined,
+      season: season || undefined,
+      saleWeek: saleWeek > 0 ? saleWeek : undefined,
+      store: store || undefined,
+    });
   }
   return out;
 }
@@ -809,8 +860,34 @@ export function analyzeSizeCurve(
   const idealCurve = buildIdealCurve(idealConfig);
   const actualSum = CANONICAL_SIZES.reduce((acc, s) => acc + actualCounts[s], 0);
 
-  const points: SizeCurvePoint[] = CANONICAL_SIZES.map((size) => {
-    const actualUnits = Math.round(actualCounts[size]);
+  const rawSizeCounts = CANONICAL_SIZES.map((s) => actualCounts[s]);
+  const targetRoundedTotal = Math.round(
+    Math.abs(actualSum - totalUnits) < 0.01 ? totalUnits : actualSum,
+  );
+  const floored = rawSizeCounts.map((v) => Math.floor(v));
+  let remainder = targetRoundedTotal - floored.reduce((a, b) => a + b, 0);
+  if (remainder > 0) {
+    const orderByFrac = rawSizeCounts
+      .map((v, i) => ({idx: i, frac: v - floored[i]}))
+      .sort((a, b) => b.frac - a.frac);
+    for (let k = 0; k < orderByFrac.length && remainder > 0; k++) {
+      floored[orderByFrac[k].idx] += 1;
+      remainder -= 1;
+    }
+  } else if (remainder < 0) {
+    const orderByFracAsc = rawSizeCounts
+      .map((v, i) => ({idx: i, frac: v - floored[i]}))
+      .sort((a, b) => a.frac - b.frac);
+    for (let k = 0; k < orderByFracAsc.length && remainder < 0; k++) {
+      if (floored[orderByFracAsc[k].idx] > 0) {
+        floored[orderByFracAsc[k].idx] -= 1;
+        remainder += 1;
+      }
+    }
+  }
+
+  const points: SizeCurvePoint[] = CANONICAL_SIZES.map((size, idx) => {
+    const actualUnits = floored[idx];
     const actualPct = actualSum > 0 ? (actualCounts[size] / actualSum) * 100 : 0;
     const idealPct = idealCurve[size];
     const sellOutUnits = Math.round(sellOutCounts[size]);
@@ -1169,29 +1246,68 @@ export function analyzeColorMatrix(
 ): ColorMatrixAnalysis {
   const blockLabels = PM_MACRO_BLOCK_LABELS[lang];
   const catLabels = PM_CATEGORY_LABELS[lang];
-  // Sell-out aggregation by normalized raw color and primary token
-  const sellOutByExact = new Map<string, {purchased: number; sold: number}>();
-  const sellOutByPrimary = new Map<string, {purchased: number; sold: number}>();
-  for (const row of sellOutRows) {
-    const token = row.color.trim().toLowerCase();
-    if (!token) continue;
-    const prev = sellOutByExact.get(token) ?? {purchased: 0, sold: 0};
-    prev.purchased += Math.max(0, row.purchased);
-    prev.sold += Math.max(0, row.sold);
-    sellOutByExact.set(token, prev);
-
-    const primary = normalizeColor(row.color);
-    if (primary) {
-      const pPrev = sellOutByPrimary.get(primary) ?? {purchased: 0, sold: 0};
-      pPrev.purchased += Math.max(0, row.purchased);
-      pPrev.sold += Math.max(0, row.sold);
-      sellOutByPrimary.set(primary, pPrev);
+  const refByKey = new Map<string, RefRow>();
+  const colorCodeToName = new Map<string, string>();
+  for (const ref of refRows) {
+    if (ref.key && !refByKey.has(ref.key)) refByKey.set(ref.key, ref);
+    if (ref.colorCode) {
+      const digits = (ref.rawColorCode || ref.colorCode).replace(/\D/g, '').replace(/^0+/, '');
+      if (digits && !colorCodeToName.has(digits)) {
+        colorCodeToName.set(digits, ref.colorCode);
+      }
+    }
+  }
+  for (const o of orders) {
+    const digits = (o.colorCode || '').replace(/\D/g, '').replace(/^0+/, '');
+    if (digits && o.colorName && !colorCodeToName.has(digits)) {
+      colorCodeToName.set(digits, o.colorName);
     }
   }
 
-  const refByKey = new Map<string, RefRow>();
-  for (const ref of refRows) {
-    if (ref.key && !refByKey.has(ref.key)) refByKey.set(ref.key, ref);
+  // Sell-out aggregation by normalized raw color, primary token, and Macro-Block color
+  const sellOutByExact = new Map<string, {purchased: number; sold: number}>();
+  const sellOutByPrimary = new Map<string, {purchased: number; sold: number}>();
+  const sellOutByMacroBlock = new Map<
+    MacroBlockId,
+    {purchased: number; soldFullPrice: number}
+  >();
+
+  for (const row of sellOutRows) {
+    const rawColor = row.color.trim();
+    const colorDigitsOnly = /^\d{3,12}$/.test(rawColor)
+      ? rawColor.replace(/^0+/, '')
+      : '';
+    const resolvedColor =
+      (colorDigitsOnly && colorCodeToName.get(colorDigitsOnly)) || rawColor;
+    const purchased = Math.max(0, row.purchased);
+    const soldFP = Math.max(0, row.soldFullPrice ?? row.sold);
+
+    if (resolvedColor) {
+      const token = resolvedColor.toLowerCase();
+      const prev = sellOutByExact.get(token) ?? {purchased: 0, sold: 0};
+      prev.purchased += purchased;
+      prev.sold += soldFP;
+      sellOutByExact.set(token, prev);
+
+      const primary = normalizeColor(resolvedColor);
+      if (primary) {
+        const pPrev = sellOutByPrimary.get(primary) ?? {purchased: 0, sold: 0};
+        pPrev.purchased += purchased;
+        pPrev.sold += soldFP;
+        sellOutByPrimary.set(primary, pPrev);
+      }
+    }
+
+    if (purchased > 0 || soldFP > 0) {
+      const blockId = classifyColorMacroBlock(resolvedColor);
+      const bPrev = sellOutByMacroBlock.get(blockId) ?? {
+        purchased: 0,
+        soldFullPrice: 0,
+      };
+      bPrev.purchased += purchased;
+      bPrev.soldFullPrice += soldFP;
+      sellOutByMacroBlock.set(blockId, bPrev);
+    }
   }
 
   const colorGroups = new Map<
@@ -1366,9 +1482,11 @@ export function analyzeColorMatrix(
 
   const macroBlocks: MacroBlockSummary[] = MACRO_BLOCKS.filter((meta) => {
     const list = blockEntryMap.get(meta.id) ?? [];
-    // Always show the 8 core textile macro-blocks and Blocco 9 if populated (or show 1..8 always)
-    if (meta.id === 'unclassified') return list.length > 0;
-    if (meta.id === 'blocco9') return list.length > 0;
+    const so = sellOutByMacroBlock.get(meta.id);
+    const hasSo = Boolean(so && (so.purchased > 0 || so.soldFullPrice > 0));
+    // Always show the 8 core textile macro-blocks and Blocco 9/Unclassified if populated in order or sell-out
+    if (meta.id === 'unclassified') return list.length > 0 || hasSo;
+    if (meta.id === 'blocco9') return list.length > 0 || hasSo;
     return true;
   }).map((meta) => {
     const list = blockEntryMap.get(meta.id) ?? [];
@@ -1426,6 +1544,15 @@ export function analyzeColorMatrix(
           ? Number((((bCarryBudget + bFashionBudget) / textileBudget) * 100).toFixed(1))
           : 0;
 
+    const bSo = sellOutByMacroBlock.get(meta.id) ?? {
+      purchased: 0,
+      soldFullPrice: 0,
+    };
+    const sellOutFullPricePct =
+      bSo.purchased > 0
+        ? Number(((bSo.soldFullPrice / bSo.purchased) * 100).toFixed(1))
+        : null;
+
     return {
       id: meta.id,
       order: meta.order,
@@ -1446,6 +1573,9 @@ export function analyzeColorMatrix(
       fashionBudget: bFashionBudget,
       carryOverUnits: bCarryUnits,
       fashionUnits: bFashionUnits,
+      sellOutPurchased: bSo.purchased,
+      sellOutSoldFullPrice: bSo.soldFullPrice,
+      sellOutFullPricePct,
       entries: list,
     };
   });
@@ -1537,7 +1667,38 @@ export function analyzeColorMatrix(
       fashionBudget: b.fashionBudget,
       carryOverUnits: b.carryOverUnits,
       fashionUnits: b.fashionUnits,
+      sellOutPurchased: b.sellOutPurchased,
+      sellOutSoldFullPrice: b.sellOutSoldFullPrice,
+      sellOutFullPricePct: b.sellOutFullPricePct,
     }));
+
+  const sellOutByBlock = macroBlocks
+    .filter(
+      (b) =>
+        b.sellOutPurchased > 0 ||
+        b.sellOutSoldFullPrice > 0 ||
+        (!b.isMetalBlock && (b.carryOverBudget > 0 || b.fashionBudget > 0)),
+    )
+    .map((b) => ({
+      blockId: b.id,
+      group: b.shortTitle,
+      title: b.title,
+      swatchHex: b.swatchHex,
+      purchased: b.sellOutPurchased,
+      soldFullPrice: b.sellOutSoldFullPrice,
+      sellOutPct: b.sellOutFullPricePct ?? 0,
+    }));
+
+  const totalSellOutPurchased = sellOutByBlock.reduce((s, b) => s + b.purchased, 0);
+  const totalSellOutSoldFullPrice = sellOutByBlock.reduce(
+    (s, b) => s + b.soldFullPrice,
+    0,
+  );
+  const hasSellOutData = totalSellOutPurchased > 0 || totalSellOutSoldFullPrice > 0;
+  const totalSellOutFullPricePct =
+    totalSellOutPurchased > 0
+      ? Number(((totalSellOutSoldFullPrice / totalSellOutPurchased) * 100).toFixed(1))
+      : null;
 
   // Stacked breakdown by Category (excluding metal-classified rows from textile totals)
   const groupMap = new Map<
@@ -1612,6 +1773,11 @@ export function analyzeColorMatrix(
     fashionPct: Number(fashionPct.toFixed(1)),
     trafficLight: {status, label, summary},
     stackedByBlock,
+    sellOutByBlock,
+    hasSellOutData,
+    totalSellOutPurchased,
+    totalSellOutSoldFullPrice,
+    totalSellOutFullPricePct,
     stackedByGroup: [...groupMap.values()].sort(
       (a, b) =>
         b.carryOverBudget + b.fashionBudget - (a.carryOverBudget + a.fashionBudget),
@@ -2021,6 +2187,9 @@ export interface MacroMixSummary {
   catalogSharePct: number;
   assortmentCoveragePct: number;
   skuShareDeltaPp: number;
+  sellOutPurchased: number;
+  sellOutFullPriceSold: number;
+  sellOutFullPricePct: number;
 }
 
 export interface SubgroupMixItem {
@@ -2180,8 +2349,13 @@ export interface TopBottomRatioAnalysis {
   bottomSubgroups: SubgroupMixItem[];
   orderedSkus: TopBottomSkuItem[];
   recommendedCatalogSkus: TopBottomCatalogSuggestion[];
+  recommendedGarderobeBlocks?: TopBottomOrderedGarderobeBlock[];
   orderedGarderobeBlocks: TopBottomOrderedGarderobeBlock[];
   recommendedPriorityMacro: 'BOTTOM' | 'TOP' | 'BALANCED';
+  hasSellOutData: boolean;
+  totalSellOutPurchased: number;
+  totalSellOutFullPriceSold: number;
+  totalSellOutFullPricePct: number;
 }
 
 const MACRO_DISPLAY_LABELS: Record<
@@ -2246,13 +2420,19 @@ export function analyzeTopBottomRatio(
   refRows: RefRow[],
   lang: PmLang = 'it',
   collectionAnalysis?: CollectionAnalysis,
+  sellOutRows: SellOutRow[] = [],
 ): TopBottomRatioAnalysis {
   const refByKey = new Map<string, RefRow>();
   const refByStyle = new Map<string, RefRow>();
+  const refByModelName = new Map<string, RefRow>();
   for (const ref of refRows) {
     if (ref.key && !refByKey.has(ref.key)) refByKey.set(ref.key, ref);
     if (ref.styleNumber && !refByStyle.has(ref.styleNumber)) {
       refByStyle.set(ref.styleNumber, ref);
+    }
+    const normModel = ref.model.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (normModel && !refByModelName.has(normModel)) {
+      refByModelName.set(normModel, ref);
     }
   }
 
@@ -2407,9 +2587,75 @@ export function analyzeTopBottomRatio(
   const totalOrderedValue = orderedSkus.reduce((s, x) => s + x.value, 0);
   const catalogTotalSkus = CATALOG_BENCHMARK_COUNTS.total;
 
+  const sellOutByMacro = new Map<
+    MacroAnalisiCategory | 'ALTRO',
+    {purchased: number; soldFullPrice: number}
+  >();
+  for (const cat of MACRO_ANALISI_ORDER) {
+    sellOutByMacro.set(cat, {purchased: 0, soldFullPrice: 0});
+  }
+  const orderByModelName = new Map<string, OrderRow>();
+  const orderByStyle = new Map<string, OrderRow>();
+  for (const o of orders) {
+    if (o.styleNumber && !orderByStyle.has(o.styleNumber)) {
+      orderByStyle.set(o.styleNumber, o);
+    }
+    const nm = o.styleName.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (nm && !orderByModelName.has(nm)) {
+      orderByModelName.set(nm, o);
+    }
+  }
+
+  for (const so of sellOutRows) {
+    const purchased = Math.max(0, so.purchased);
+    const soldFP = Math.max(0, so.soldFullPrice ?? so.sold);
+    if (purchased <= 0 && soldFP <= 0) continue;
+
+    const directMacro = normalizeMacroAnalisiValue(so.category);
+    let resolvedCat: MacroAnalisiCategory | 'ALTRO' = MACRO_ANALISI_ORDER.includes(
+      directMacro as MacroAnalisiCategory,
+    )
+      ? (directMacro as MacroAnalisiCategory)
+      : 'ALTRO';
+
+    if (resolvedCat === 'ALTRO') {
+      const mfTrim = so.modelFit.trim();
+      const mfDigits = normalizeDigitsToken(mfTrim);
+      const mfLower = mfTrim.toLowerCase().replace(/\s+/g, ' ');
+      const refMatch =
+        (mfDigits ? refByStyle.get(mfDigits) : undefined) ??
+        (mfLower ? refByModelName.get(mfLower) : undefined);
+      const ordMatch =
+        (mfDigits ? orderByStyle.get(mfDigits) : undefined) ??
+        (mfLower ? orderByModelName.get(mfLower) : undefined);
+
+      const resolved = resolveMacroAnalisi({
+        explicitMacro: refMatch?.macroAnalisi || ordMatch?.macroAnalisi,
+        styleNumber: mfDigits || refMatch?.styleNumber || ordMatch?.styleNumber,
+        styleName: mfTrim || refMatch?.model || ordMatch?.styleName,
+        specifica: refMatch?.specifica || so.category,
+        category: so.category || ordMatch?.category,
+        subcategory: ordMatch?.subcategory,
+        colorDigits: so.color,
+        isAccessory: refMatch?.isAccessory,
+      });
+      const normM = normalizeMacroAnalisiValue(resolved.macroAnalisi);
+      if (MACRO_ANALISI_ORDER.includes(normM as MacroAnalisiCategory)) {
+        resolvedCat = normM as MacroAnalisiCategory;
+      }
+    }
+
+    const prev = sellOutByMacro.get(resolvedCat) ?? {purchased: 0, soldFullPrice: 0};
+    prev.purchased += purchased;
+    prev.soldFullPrice += soldFP;
+    sellOutByMacro.set(resolvedCat, prev);
+  }
+
   const macroKeys: Array<MacroAnalisiCategory | 'ALTRO'> = [
     ...MACRO_ANALISI_ORDER,
-    ...(macroBuckets.has('ALTRO') ? (['ALTRO'] as const) : []),
+    ...(macroBuckets.has('ALTRO') || sellOutByMacro.has('ALTRO')
+      ? (['ALTRO'] as const)
+      : []),
   ];
 
   const macroBreakdown: MacroMixSummary[] = macroKeys.map((macro) => {
@@ -2431,6 +2677,14 @@ export function analyzeTopBottomRatio(
       catalogTotalSkus > 0 ? (catCount / catalogTotalSkus) * 100 : 0;
     const assortmentCoveragePct =
       catCount > 0 ? (b.skus / catCount) * 100 : 0;
+    const soBucket = sellOutByMacro.get(macro) ?? {
+      purchased: 0,
+      soldFullPrice: 0,
+    };
+    const sellOutFullPricePct =
+      soBucket.purchased > 0
+        ? Number(((soBucket.soldFullPrice / soBucket.purchased) * 100).toFixed(1))
+        : 0;
 
     return {
       macro,
@@ -2447,8 +2701,26 @@ export function analyzeTopBottomRatio(
       catalogSharePct: Number(catalogSharePct.toFixed(1)),
       assortmentCoveragePct: Number(assortmentCoveragePct.toFixed(1)),
       skuShareDeltaPp: Number((orderSkuPct - catalogSharePct).toFixed(1)),
+      sellOutPurchased: soBucket.purchased,
+      sellOutFullPriceSold: soBucket.soldFullPrice,
+      sellOutFullPricePct,
     };
   });
+
+  const totalSellOutPurchased = macroBreakdown.reduce(
+    (s, m) => s + m.sellOutPurchased,
+    0,
+  );
+  const totalSellOutFullPriceSold = macroBreakdown.reduce(
+    (s, m) => s + m.sellOutFullPriceSold,
+    0,
+  );
+  const hasSellOutData =
+    totalSellOutPurchased > 0 || totalSellOutFullPriceSold > 0;
+  const totalSellOutFullPricePct =
+    totalSellOutPurchased > 0
+      ? Number(((totalSellOutFullPriceSold / totalSellOutPurchased) * 100).toFixed(1))
+      : 0;
 
   // Merge catalog subgroups & ordered subgroups
   const allSubgroupKeys = new Set<string>([
@@ -3267,6 +3539,10 @@ export function analyzeTopBottomRatio(
     recommendedCatalogSkus,
     orderedGarderobeBlocks,
     recommendedPriorityMacro,
+    hasSellOutData,
+    totalSellOutPurchased,
+    totalSellOutFullPriceSold,
+    totalSellOutFullPricePct,
   };
 }
 
