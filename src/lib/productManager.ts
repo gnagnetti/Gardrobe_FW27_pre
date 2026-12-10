@@ -493,16 +493,19 @@ const CATEGORY_DISTRIBUTIONS: Record<
   pantaloni: {'38': 5, '40': 11, '42': 18, '44': 22, '46': 24, '48': 15, '50': 5},
 };
 
-export function buildIdealCurve(cfg: IdealCurveConfig): Record<CanonicalSize, number> {
-  const base = {...(PRESET_CURVES[cfg.preset] ?? PRESET_CURVES.all)};
+export function buildIdealCurve(
+  cfg: IdealCurveConfig = {preset: 'all', centralBoost: 0, tailTrim: 0},
+): Record<CanonicalSize, number> {
+  const safeCfg = cfg ?? {preset: 'all', centralBoost: 0, tailTrim: 0};
+  const base = {...(PRESET_CURVES[safeCfg.preset] ?? PRESET_CURVES.all)};
   const raw: Record<CanonicalSize, number> = {
-    '38': Math.max(0.5, base['38'] - cfg.tailTrim * 0.3),
-    '40': Math.max(1.5, base['40'] - cfg.tailTrim * 0.35),
-    '42': Math.max(4, base['42'] - cfg.centralBoost * 0.25),
-    '44': Math.max(6, base['44'] - cfg.centralBoost * 0.15),
-    '46': Math.max(12, base['46'] + cfg.centralBoost * 0.65),
-    '48': Math.max(6, base['48'] + cfg.centralBoost * 0.35),
-    '50': Math.max(1, base['50'] - cfg.tailTrim * 0.35),
+    '38': Math.max(0.5, base['38'] - safeCfg.tailTrim * 0.3),
+    '40': Math.max(1.5, base['40'] - safeCfg.tailTrim * 0.35),
+    '42': Math.max(4, base['42'] - safeCfg.centralBoost * 0.25),
+    '44': Math.max(6, base['44'] - safeCfg.centralBoost * 0.15),
+    '46': Math.max(12, base['46'] + safeCfg.centralBoost * 0.65),
+    '48': Math.max(6, base['48'] + safeCfg.centralBoost * 0.35),
+    '50': Math.max(1, base['50'] - safeCfg.tailTrim * 0.35),
   };
   const sum = CANONICAL_SIZES.reduce((acc, s) => acc + raw[s], 0) || 100;
   const normalized = {} as Record<CanonicalSize, number>;
@@ -747,7 +750,7 @@ export function analyzeSizeCurve(
   orders: OrderRow[],
   refRows: RefRow[],
   specFilter: string,
-  idealConfig: IdealCurveConfig,
+  idealConfig: IdealCurveConfig = {preset: 'all', centralBoost: 0, tailTrim: 0},
   sellOutRows: SellOutRow[] = [],
   lang: PmLang = 'it',
 ): SizeCurveAnalysis {

@@ -1055,6 +1055,37 @@ export function ProductManagerModal({
                   sellOutFileName: activeSellOut?.fileName ?? null,
                   lang,
                 });
+                const pdfSizeAnalysis =
+                  lang === 'ru'
+                    ? analyzeSizeCurve(
+                        orders,
+                        refRows,
+                        effectiveSpecFilter,
+                        idealConfig,
+                        sellOutRows,
+                        'en',
+                      )
+                    : sizeAnalysis;
+                const pdfColorAnalysis =
+                  lang === 'ru'
+                    ? analyzeColorMatrix(
+                        orders,
+                        refRows,
+                        colorOverrides,
+                        sellOutRows,
+                        'en',
+                      )
+                    : colorAnalysis;
+                const pdfTopBottomAnalysis =
+                  lang === 'ru'
+                    ? analyzeTopBottomRatio(
+                        orders,
+                        refRows,
+                        'en',
+                        analysis,
+                        sellOutRows,
+                      )
+                    : topBottomAnalysis;
                 exportProductManagerPdf({
                   marketLabel,
                   retailerName,
@@ -1063,6 +1094,17 @@ export function ProductManagerModal({
                   sellOutRows,
                   colorOverrides,
                   blueprint,
+                  sizeAnalysis: pdfSizeAnalysis,
+                  selectedSpecLabel: activeSpecOption.label,
+                  idealConfig,
+                  topBottomAnalysis: pdfTopBottomAnalysis,
+                  colorAnalysis: pdfColorAnalysis,
+                  colorViewMode,
+                  colorClassFilter,
+                  colorSearch,
+                  clusterChartMetric,
+                  clusterChartColorMode,
+                  selectedColorCluster,
                   sellOutFileName: activeSellOut?.fileName ?? null,
                   lang,
                   reconciliation: pdfReconciliation,

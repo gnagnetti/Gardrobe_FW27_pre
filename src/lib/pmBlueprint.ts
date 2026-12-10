@@ -818,6 +818,28 @@ export function computePmBlueprintReport(params: {
   let orderRetailPresentRows = 0;
   let orderRetailTotal = 0;
 
+  const orderUnitRetailByKey = new Map<string, number>();
+  const orderUnitRetailByStyle = new Map<string, number>();
+  const orderUnitRetailByModel = new Map<string, number>();
+  for (const o of orders) {
+    if (typeof o.retailValue === 'number' && o.retailValue > 0 && o.units > 0) {
+      const uRet = o.retailValue / o.units;
+      const stNum = (o.styleNumber || o.rawStyleNumber || '').trim();
+      const colDigits = (o.colorCode || o.altColorCode || '').trim();
+      const stNm = (o.styleName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (stNum && colDigits) {
+        const k = `${stNum}|${colDigits}`;
+        if (!orderUnitRetailByKey.has(k)) orderUnitRetailByKey.set(k, uRet);
+      }
+      if (stNum && !orderUnitRetailByStyle.has(stNum)) {
+        orderUnitRetailByStyle.set(stNum, uRet);
+      }
+      if (stNm && !orderUnitRetailByModel.has(stNm)) {
+        orderUnitRetailByModel.set(stNm, uRet);
+      }
+    }
+  }
+
   orders.forEach((o, idx) => {
     const ref = refByKey.get(o.key) ?? refByStyle.get(o.styleNumber);
     const styleName = (o.styleName || ref?.model || o.styleNumber || 'SKU').trim();
@@ -858,7 +880,19 @@ export function computePmBlueprintReport(params: {
       }
     }
 
-    const rVal = typeof o.retailValue === 'number' && o.retailValue > 0 ? o.retailValue : null;
+    let rVal = typeof o.retailValue === 'number' && o.retailValue > 0 ? o.retailValue : null;
+    if (rVal === null && o.units > 0) {
+      const stNumRaw = (o.styleNumber || o.rawStyleNumber || '').trim();
+      const colDigitsRaw = (o.colorCode || o.altColorCode || '').trim();
+      const stNmLower = styleName.toLowerCase().replace(/\s+/g, ' ');
+      const unitR =
+        (stNumRaw && colDigitsRaw ? orderUnitRetailByKey.get(`${stNumRaw}|${colDigitsRaw}`) : undefined) ??
+        (stNumRaw ? orderUnitRetailByStyle.get(stNumRaw) : undefined) ??
+        (stNmLower ? orderUnitRetailByModel.get(stNmLower) : undefined);
+      if (unitR && unitR > 0) {
+        rVal = unitR * o.units;
+      }
+    }
     if (rVal !== null) {
       orderRetailPresentRows++;
       orderRetailTotal += rVal;
@@ -1046,7 +1080,7 @@ export function computePmBlueprintReport(params: {
   const overallImplicitSt =
     hasSellOut && orderUnitsTotal > 0 ? validExpectedDemandTotal / orderUnitsTotal : null;
 
-  // Value Base determination (Retail when both files provide retail, else explicit Cost fallback note)
+  // Value Base determination (Retail when both files provide retail, order-only Retail when Sell-Out lacks retail, else Cost fallback)
   const canUseRetailWeights = orderHasRetail && (!hasSellOut || soRetailPresent);
   const valueBaseMode: 'retail' | 'cost_fallback' = canUseRetailWeights ? 'retail' : 'cost_fallback';
   const valueBaseLabel =
@@ -1056,11 +1090,17 @@ export function computePmBlueprintReport(params: {
         : lang === 'ru'
           ? 'RETAIL (розничные цены в обоих файлах; OTB в себестоимости)'
           : 'RETAIL per pesi/fasce (entrambi i file); budget OTB e impatti a COSTO'
-      : lang === 'en'
-        ? 'COST (wholesale) — Retail column missing in Draft Order or Sell-Out'
-        : lang === 'ru'
-          ? 'COST (опт) — отсутствует колонка Retail в заказе или Sell-Out'
-          : 'COSTO (wholesale) — colonna Retail assente su Ordine o Sell-Out (nessuna stima applicata)';
+      : orderHasRetail
+        ? lang === 'en'
+          ? 'RETAIL on Draft Order (OTB at COST); Sell-Out lacks Retail (unit-based history)'
+          : lang === 'ru'
+            ? 'RETAIL по заказу (OTB по себестоимости); в Sell-Out нет Retail (история в шт.)'
+            : 'RETAIL su Ordine (budget OTB a COSTO); Sell-Out privo di Retail (storico a unità)'
+        : lang === 'en'
+          ? 'COST (wholesale) — Retail column missing in Draft Order'
+          : lang === 'ru'
+            ? 'COST (опт) — отсутствует колонка Retail в проекте заказа'
+            : 'COSTO (wholesale) — colonna Retail assente su Ordine (nessuna stima applicata)';
 
   // Anomalies check (Blocking vs Secondary)
   const blockingAnomalies: string[] = [];
@@ -1198,14 +1238,13 @@ export function computePmBlueprintReport(params: {
   }
 
   const totalHistValueWeight = [...catHistMap.values()].reduce((s, h) => s + h.value, 0);
-  const orderWeightDenom =
-    valueBaseMode === 'retail' && orderHasRetail ? orderRetailTotal : orderCostTotal;
+  const orderWeightDenom = orderHasRetail ? orderRetailTotal : orderCostTotal;
 
   const categoryRows: BlueprintCategoryRow[] = CATEGORY_ORDER.map((cat) => {
     const ord = catOrdMap.get(cat)!;
     const hist = catHistMap.get(cat)!;
     const orderValForShare =
-      valueBaseMode === 'retail' && ord.hasRetail ? ord.retail : ord.cost;
+      orderHasRetail && ord.hasRetail ? ord.retail : ord.cost;
     const orderSharePct = orderWeightDenom > 0 ? (orderValForShare / orderWeightDenom) * 100 : 0;
     const histSharePct =
       hasSellOut && totalHistValueWeight > 0 ? (hist.value / totalHistValueWeight) * 100 : null;
@@ -1400,7 +1439,7 @@ export function computePmBlueprintReport(params: {
   let outerwearCost = 0;
 
   for (const item of enrichedOrders) {
-    const val = valueBaseMode === 'retail' && item.retailEur !== null ? item.retailEur : item.costEur;
+    const val = orderHasRetail && item.retailEur !== null ? item.retailEur : item.costEur;
     if (item.category === 'TOPS') {
       topsUnits += item.units;
       topsValue += val;
@@ -2389,8 +2428,8 @@ export function computePmBlueprintReport(params: {
         totalTierRetail += r;
         if (item.priceTier === 'Top') topTierRetail += r;
       }
-      catCosts[item.category] += valueBaseMode === 'retail' && item.unitRetail ? r : c;
-      const valForRatio = valueBaseMode === 'retail' && item.unitRetail ? r : c;
+      catCosts[item.category] += orderHasRetail && item.unitRetail ? r : c;
+      const valForRatio = orderHasRetail && item.unitRetail ? r : c;
       if (item.category === 'TOPS') {
         topsU += q;
         topsV += valForRatio;

@@ -126,6 +126,7 @@ interface BpCopy {
   reconBadgeDiff: string;
   reconStrip: (files: number, u: string, v: string, ordU: string, ordV: string) => string;
   blockingTitle: string;
+  blockingNoneNote: string;
   phase0Title: string;
   phase0PartialBadge: string;
   phase0CompleteBadge: string;
@@ -231,6 +232,7 @@ const BP_COPY: Record<PmLang, BpCopy> = {
     reconStrip: (files, u, v, ordU, ordV) =>
       `CHECK TOTALI: File allegati (${files}): ${u} pz · ${v} (costo)  |  Report Blueprint: ${ordU} pz · ${ordV}`,
     blockingTitle: 'ANOMALIE BLOCCANTI (>10% DEI DATI)',
+    blockingNoneNote: 'Nessuna anomalia bloccante rilevata (>10% dei dati). Base dati coerente.',
     phase0Title: '0. Audit Iniziale File & Qualità Dati (Fase 0)',
     phase0PartialBadge: 'COPERTURA PARZIALE',
     phase0CompleteBadge: 'AUDIT COMPLETO',
@@ -396,6 +398,7 @@ const BP_COPY: Record<PmLang, BpCopy> = {
     reconStrip: (files, u, v, ordU, ordV) =>
       `TOTALS CHECK: Attached (${files} files): ${u} pcs · ${v} (cost)  |  Blueprint Report: ${ordU} pcs · ${ordV}`,
     blockingTitle: 'BLOCKING DATA ANOMALIES (>10% OF DATA)',
+    blockingNoneNote: 'No blocking data anomalies detected (>10% of data). Dataset integrity verified.',
     phase0Title: '0. Initial File Audit & Data Quality (Phase 0)',
     phase0PartialBadge: 'PARTIAL COVERAGE',
     phase0CompleteBadge: 'AUDIT COMPLETE',
@@ -561,6 +564,7 @@ const BP_COPY: Record<PmLang, BpCopy> = {
     reconStrip: (files, u, v, ordU, ordV) =>
       `СВЕРКА ИТОГОВ: Файлы (${files}): ${u} шт. · ${v} (себест.)  |  Отчёт: ${ordU} шт. · ${ordV}`,
     blockingTitle: 'БЛОКИРУЮЩИЕ АНОМАЛИИ (>10% ДАННЫХ)',
+    blockingNoneNote: 'Блокирующих аномалий (>10% данных) не выявлено. Целостность базы подтверждена.',
     phase0Title: '0. Первичный аудит файлов и качества данных (Фаза 0)',
     phase0PartialBadge: 'ЧАСТИЧНОЕ ПОКРЫТИЕ',
     phase0CompleteBadge: 'АУДИТ ЗАВЕРШЁН',
@@ -758,14 +762,38 @@ function drawBlueprintHeader(
 
   doc.setTextColor(251, 249, 245);
   doc.setFont(fonts.serif, 'normal');
-  doc.setFontSize(16.5);
-  doc.text(`Garderobe · ${copy.headerTag}`, 14, 12.5);
+  const leftTitle = `Garderobe · ${copy.headerTag}`;
+  const hasRetailer = Boolean(retailerName?.trim());
+  const maxLeftW = hasRetailer ? 118 : 180;
+  let leftFontSize = hasRetailer ? 13 : 14.5;
+  doc.setFontSize(leftFontSize);
+  while (leftFontSize > 10 && doc.getTextWidth(leftTitle) > maxLeftW) {
+    leftFontSize -= 0.5;
+    doc.setFontSize(leftFontSize);
+  }
+  doc.text(leftTitle, 14, 12.2);
 
-  if (retailerName?.trim()) {
+  if (hasRetailer) {
+    const cleanRetailer = retailerName!.trim();
+    const leftEnd = 14 + doc.getTextWidth(leftTitle) + 6;
+    const availRightW = Math.max(24, 196 - leftEnd);
     doc.setFont(fonts.sans, 'bold');
-    doc.setFontSize(8.2);
+    let rightFontSize = 7.4;
+    doc.setFontSize(rightFontSize);
+    let rLines = doc.splitTextToSize(cleanRetailer, availRightW) as string[];
+    if (rLines.length > 2) {
+      rightFontSize = 6.6;
+      doc.setFontSize(rightFontSize);
+      rLines = doc.splitTextToSize(cleanRetailer, availRightW) as string[];
+    }
+    rLines = rLines.slice(0, 2);
     doc.setTextColor(242, 224, 184);
-    doc.text(retailerName.trim().slice(0, 48), 196, 12.5, {align: 'right'});
+    if (rLines.length <= 1) {
+      doc.text(rLines[0] ?? cleanRetailer, 196, 12.2, {align: 'right'});
+    } else {
+      doc.text(rLines[0], 196, 9.2, {align: 'right'});
+      doc.text(rLines[1], 196, 13.4, {align: 'right'});
+    }
   }
 
   doc.setFont(fonts.sans, 'normal');
@@ -1193,7 +1221,7 @@ export async function renderBlueprintPdfDocument(params: {
   marketLabel: string;
   retailerName?: string;
   reconciliation?: OrderReportReconciliation;
-}): Promise<{fonts: PdfFontSet}> {
+}): Promise<{fonts: PdfFontSet; addPage: () => number}> {
   const {doc, blueprint, marketLabel, retailerName, reconciliation} = params;
   const fonts = await ensurePdfUnicodeFonts(doc);
   const copy = BP_COPY[blueprint.lang];
@@ -1226,6 +1254,23 @@ export async function renderBlueprintPdfDocument(params: {
       doc.text(ln, 18, y + 8.5 + idx * 3.4);
     });
     y += h + 4;
+  } else {
+    const h = 6.8;
+    y = ensureSpace(doc, y, h, fonts, copy, blueprint, marketLabel, retailerName);
+    doc.setFillColor(239, 249, 243);
+    doc.setDrawColor(134, 239, 172);
+    doc.rect(14, y, 182, h, 'FD');
+    doc.setFillColor(...MATCHED_GREEN_RGB);
+    doc.rect(14, y, 2, h, 'F');
+    doc.setFont(fonts.sans, 'bold');
+    doc.setFontSize(6.4);
+    doc.setTextColor(...MATCHED_GREEN_RGB);
+    doc.text(`${copy.blockingTitle}: `, 18, y + 4.4);
+    const lblW = doc.getTextWidth(`${copy.blockingTitle}: `);
+    doc.setFont(fonts.sans, 'normal');
+    doc.setTextColor(...ESPRESSO_RGB);
+    doc.text(copy.blockingNoneNote, 18 + lblW, y + 4.4);
+    y += h + 3;
   }
 
   // Phase 0 Audit Strip
@@ -1341,9 +1386,10 @@ export async function renderBlueprintPdfDocument(params: {
     {
       title: copy.kpiRetailTotal,
       val: fmtEurIt(blueprint.phase0.orderRetailTotal),
-      sub: blueprint.pillar5PriceArch.calculable
-        ? `Avg ${fmtEurIt(blueprint.pillar5PriceArch.orderAvgRetail)}`
-        : copy.p5NotCalcTitle,
+      sub:
+        blueprint.pillar5PriceArch.orderAvgRetail !== null
+          ? `Avg ${fmtEurIt(blueprint.pillar5PriceArch.orderAvgRetail)}`
+          : copy.p5NotCalcTitle,
     },
     {
       title: copy.kpiTopBottom,
@@ -2258,7 +2304,14 @@ export async function renderBlueprintPdfDocument(params: {
     );
   }
 
-  return {fonts};
+  return {
+    fonts,
+    addPage: () => {
+      doc.addPage();
+      drawBlueprintHeader(doc, fonts, copy, blueprint, marketLabel, retailerName);
+      return 35;
+    },
+  };
 }
 
 export async function buildRevisedOrderWorkbook(

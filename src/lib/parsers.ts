@@ -1760,22 +1760,81 @@ const UNIT_HEADERS = [
   'Costo',
 ];
 
-const RETAIL_HEADERS = [
-  'Retail',
-  'Unit Retail',
+const EXTENDED_RETAIL_HEADERS = [
+  'Extended Retail',
+  'Ext. Retail',
+  'Ext Retail',
   'Total Retail',
-  'Suggested Retail',
-  'MSRP',
-  'RRP',
-  'Listino',
-  'Prezzo Pubblico',
+  'Total Sugg. Retail',
+  'Total Sugg Retail',
+  'Total Suggested Retail',
+  'Retail Total',
+  'Retail Value',
+  'Retail Amount',
+  'Total MSRP',
+  'Total RRP',
+  'Total SRP',
+  'Totale Retail',
+  'Valore Retail',
+  'Importo Retail',
 ];
 
+const UNIT_RETAIL_HEADERS = [
+  'Sugg. Retail',
+  'Sugg Retail',
+  'Sug. Retail',
+  'Sug Retail',
+  'Suggested Retail',
+  'Suggested Retail Price',
+  'Sugg. Retail Price',
+  'Item Suggested Retail',
+  'Unit Retail',
+  'Unit Sugg. Retail',
+  'Unit Suggested Retail',
+  'Retail Price',
+  'Retail Unit Price',
+  'RT Bulk Price',
+  'RT Sizes Price',
+  'RT Size Price',
+  'RT Price',
+  'MSRP',
+  'RRP',
+  'SRP',
+  'Unit MSRP',
+  'Unit RRP',
+  'Unit SRP',
+  'Prezzo Retail',
+  'Prezzo Retail Unitario',
+  'Prezzo Consigliato',
+  'Prezzo Pubblico',
+  'Prezzo al Pubblico',
+  'Prezzo Vendita',
+  'Prezzo di Vendita',
+  'Prz. Retail',
+  'Prz Retail',
+  'Listino',
+  'PVP',
+];
+
+const RETAIL_HEADERS = [
+  ...EXTENDED_RETAIL_HEADERS,
+  ...UNIT_RETAIL_HEADERS,
+  'Retail',
+];
+
+const RETAIL_HEADER_PATTERN_RE =
+  /\b(?:msrp|rrp|srp|pvp|sugg\.?\s*retail|suggested\s*retail|rt\s*(?:bulk|sizes?|unit|total)?\s*price|prezzo\s*(?:consigliato|al\s*pubblico|pubblico|vendita|di\s*vendita|retail)|prz\.?\s*retail|valore\s*retail|totale\s*retail|importo\s*retail|listino(?:\s*(?:retail|pubblico))?|retail(?!er))\b/i;
+
 const NON_MONEY_COLUMN_RE =
-  /^(?:style\s*(?:#|number|code|name|id|tag|tags|image)?|model|modello|color\s*(?:#|code|name)?|colore|units?|qty|quantity|pieces|pcs|quantita|quantità|qta|pezzi|size|taglia|tg|bulk|image|photo|foto|picture|retailer|customer|client|buyer|country|area|category|subcategory|specifica|silhouette|drop|fit|linea|vestibilita|vestibilità|macro\s*analisi|sottogruppo|subgroup|sku|upc|ean|barcode|gtin|date|start\s*ship|complete\s*ship|delivery|ship|season|currency|valuta|notes?|comments?|description|descrizione|line\s*#|row\s*#|id\s*joor|identifier|discount(?:\s*%)?|disc(?:\s*%)?|item\s*discount|line\s*discount|sconto)$/i;
+  /^(?:style\s*(?:#|number|code|name|id|tag|tags|image|minimum)?|color\s*(?:#|code|name|id|minimum)?|fab\.?\s*code|fabrication|materials|available\s*sizes|style\s*min(?:imum)?|color\s*min(?:imum)?|min(?:imum)?\s*(?:qty|units|order)?|model|modello|colore|units?|qty|quantity|pieces|pcs|quantita|quantità|qta|pezzi|size|taglia|tg|bulk|image|photo|foto|picture|retailer|customer|client|buyer|country|area|category|subcategory|specifica|silhouette|drop|fit|linea|vestibilita|vestibilità|macro\s*analisi|sottogruppo|subgroup|sku|upc|ean|barcode|gtin|date|start\s*ship|complete\s*ship|delivery|ship|season|currency|valuta|notes?|comments?|description|descrizione|line\s*#|row\s*#|id\s*joor|identifier|discount(?:\s*%)?|disc(?:\s*%)?|item\s*discount|line\s*discount|sconto)$/i;
 
 function matchesAnyHeaderCandidate(header: string, list: string[]): boolean {
   return list.some((cand) => headerMatchesCandidate(header, cand));
+}
+
+function isWholesaleHeaderText(header: string): boolean {
+  const stripped = stripHeaderDecorations(header);
+  return /\b(?:wholesale|ws\s+(?:bulk|sizes?|unit)?\s*price|cost|costo)\b/i.test(stripped);
 }
 
 function classifyValueColumnTier(
@@ -1790,18 +1849,71 @@ function classifyValueColumnTier(
   if (NON_MONEY_COLUMN_RE.test(normalizeHeaderLabel(trimmed)) || NON_MONEY_COLUMN_RE.test(stripped)) {
     return null;
   }
+  if (
+    !isWholesaleHeaderText(trimmed) &&
+    (matchesAnyHeaderCandidate(trimmed, RETAIL_HEADERS) || RETAIL_HEADER_PATTERN_RE.test(stripped))
+  ) {
+    return 'retail';
+  }
   if (matchesAnyHeaderCandidate(trimmed, NET_EXTENDED_HEADERS)) return 'net_extended';
   if (matchesAnyHeaderCandidate(trimmed, EXTENDED_HEADERS)) return 'extended';
   if (matchesAnyHeaderCandidate(trimmed, GROSS_EXTENDED_HEADERS)) return 'gross_extended';
   if (matchesAnyHeaderCandidate(trimmed, NET_UNIT_HEADERS)) return 'net_unit';
   if (matchesAnyHeaderCandidate(trimmed, UNIT_HEADERS)) return 'unit';
-  if (
-    matchesAnyHeaderCandidate(trimmed, RETAIL_HEADERS) ||
-    /\b(?:retail|msrp|rrp)\b/i.test(stripped)
-  ) {
-    return 'retail';
-  }
   return 'other_numeric';
+}
+
+interface RetailColumnEntry {
+  idx: number;
+  kind: 'extended' | 'unit' | 'ambiguous';
+  priority: number;
+}
+
+function collectRetailColumns(
+  headers: string[],
+  excludedCols: Set<number>,
+): RetailColumnEntry[] {
+  const found: RetailColumnEntry[] = [];
+  for (let c = 0; c < headers.length; c++) {
+    if (excludedCols.has(c)) continue;
+    const raw = cleanStr(headers[c]);
+    if (!raw) continue;
+    const stripped = stripHeaderDecorations(raw);
+    if (NON_MONEY_COLUMN_RE.test(normalizeHeaderLabel(raw)) || NON_MONEY_COLUMN_RE.test(stripped)) {
+      continue;
+    }
+    if (isWholesaleHeaderText(raw)) continue;
+
+    if (matchesAnyHeaderCandidate(raw, EXTENDED_RETAIL_HEADERS)) {
+      found.push({idx: c, kind: 'extended', priority: 10});
+      continue;
+    }
+    if (matchesAnyHeaderCandidate(raw, UNIT_RETAIL_HEADERS)) {
+      const isSizePrice = /\brt\s*sizes?\s*price\b/i.test(stripped);
+      const isBulkPrice = /\brt\s*bulk\s*price\b/i.test(stripped);
+      found.push({
+        idx: c,
+        kind: 'unit',
+        priority: isSizePrice ? 35 : isBulkPrice ? 30 : 25,
+      });
+      continue;
+    }
+    if (headerMatchesCandidate(raw, 'Retail') || RETAIL_HEADER_PATTERN_RE.test(stripped)) {
+      const isExtPattern = /\b(?:total|totale|ext|extended|amount|value|valore|importo)\b/i.test(
+        stripped,
+      );
+      const isUnitPattern =
+        /\b(?:sugg\.?|suggested|unit|unitario|msrp|rrp|srp|pvp|rt\s*(?:bulk|sizes?)?\s*price|prezzo|prz\.?|listino|price)\b/i.test(
+          stripped,
+        );
+      found.push({
+        idx: c,
+        kind: isExtPattern ? 'extended' : isUnitPattern ? 'unit' : 'ambiguous',
+        priority: isExtPattern ? 15 : isUnitPattern ? 28 : 20,
+      });
+    }
+  }
+  return found.sort((a, b) => a.priority - b.priority || a.idx - b.idx);
 }
 
 interface DeclaredOrderSummary {
@@ -1814,6 +1926,31 @@ interface DeclaredOrderSummary {
   footerLabeledNetTotal: number | null;
 }
 
+function hasCurrencyCellHint(
+  raw: unknown,
+  sheet?: XLSX.WorkSheet,
+  rowIdx?: number,
+  colIdx?: number,
+): boolean {
+  const s = cleanStr(raw);
+  if (/(?:€|\$|£|₽|\bEUR\b|\bUSD\b|\bGBP\b|\bCHF\b|\d[.,]\d{2}(?!\d))/i.test(s)) {
+    return true;
+  }
+  if (sheet && rowIdx !== undefined && colIdx !== undefined && colIdx >= 0) {
+    const addr = XLSX.utils.encode_cell({r: rowIdx, c: colIdx});
+    const cell = sheet[addr] as XLSX.CellObject | undefined;
+    const z = typeof cell?.z === 'string' ? cell.z : '';
+    const w = typeof cell?.w === 'string' ? cell.w : '';
+    if (/(?:€|\$|£|₽|EUR|USD|GBP|CHF|\.(?:00|##)|,(?:00|##))/i.test(z)) {
+      return true;
+    }
+    if (/(?:€|\$|£|₽|\bEUR\b|\bUSD\b|\d[.,]\d{2}(?!\d))/i.test(w)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function scanKeyValueSummaryRows(
   rows: unknown[][],
   startRow: number,
@@ -1824,12 +1961,14 @@ function scanKeyValueSummaryRows(
   units: number | null;
   netTotal: number | null;
   netTotalRank: number;
+  netTotalHasMoneyHint: boolean;
   subtotal: number | null;
   discountRate: number | null;
 } {
   let units: number | null = null;
   let netTotal: number | null = null;
   let netTotalRank = 0;
+  let netTotalHasMoneyHint = false;
   let subtotal: number | null = null;
   let discountRate: number | null = null;
 
@@ -1847,6 +1986,7 @@ function scanKeyValueSummaryRows(
       if (inlineMatch) {
         const lbl = inlineMatch[1].trim();
         const rhs = inlineMatch[2].trim();
+        const rhsMoney = hasCurrencyCellHint(rhs);
         if (HEADER_UNITS_LABEL_RE.test(lbl) && /\d/.test(rhs)) {
           const v = parseNumericValue(rhs);
           if (v > 0 && units === null) units = v;
@@ -1854,17 +1994,19 @@ function scanKeyValueSummaryRows(
         }
         if (HEADER_NET_TOTAL_LABEL_RE.test(lbl) && /\d/.test(rhs)) {
           const v = parseNumericValue(rhs);
-          if (v > 0 && netTotalRank <= 3) {
+          if (v > 0 && (3 > netTotalRank || (3 === netTotalRank && rhsMoney && !netTotalHasMoneyHint))) {
             netTotal = v;
             netTotalRank = 3;
+            netTotalHasMoneyHint = rhsMoney;
           }
           continue;
         }
         if (HEADER_GENERIC_TOTAL_LABEL_RE.test(lbl) && /\d/.test(rhs)) {
           const v = parseNumericValue(rhs);
-          if (v > 0 && netTotalRank < 2) {
+          if (v > 0 && (2 > netTotalRank || (2 === netTotalRank && rhsMoney && !netTotalHasMoneyHint))) {
             netTotal = v;
             netTotalRank = 2;
+            netTotalHasMoneyHint = rhsMoney;
           }
           continue;
         }
@@ -1880,58 +2022,112 @@ function scanKeyValueSummaryRows(
         }
       }
 
-      const readAdjacentRightOrBelow = (): {raw: unknown; col: number; row: number} | null => {
-        for (let offset = 1; offset <= 4 && cIdx + offset < rowArr.length; offset++) {
+      const readAdjacentRightOrBelow = (preferMoney = false): {
+        raw: unknown;
+        col: number;
+        row: number;
+        val: number;
+        isMoney: boolean;
+      } | null => {
+        const candidates: Array<{
+          raw: unknown;
+          col: number;
+          row: number;
+          val: number;
+          isMoney: boolean;
+        }> = [];
+        for (let offset = 1; offset <= 6 && cIdx + offset < rowArr.length; offset++) {
+          const absRow = rIdx + rowOffset;
+          const adjCol = cIdx + offset;
           const adj = sheet
-            ? readCellRaw(sheet, rIdx + rowOffset, cIdx + offset, rowArr)
-            : rowArr[cIdx + offset];
+            ? readCellRaw(sheet, absRow, adjCol, rowArr)
+            : rowArr[adjCol];
           const s = cleanStr(adj);
           if (s && /\d/.test(s)) {
-            return {raw: adj, col: cIdx + offset, row: rIdx + rowOffset};
+            const val = parseNumericValue(adj);
+            if (val > 0) {
+              candidates.push({
+                raw: adj,
+                col: adjCol,
+                row: absRow,
+                val,
+                isMoney: hasCurrencyCellHint(adj, sheet, absRow, adjCol),
+              });
+            }
           }
+        }
+        if (candidates.length > 0) {
+          if (!preferMoney || candidates.length === 1) {
+            return candidates[0];
+          }
+          const moneyCands = candidates.filter((c) => c.isMoney);
+          if (moneyCands.length > 0) {
+            return moneyCands[moneyCands.length - 1];
+          }
+          // When a summary row lists [units, extendedMoney] side-by-side without currency formatting, take the rightmost larger value
+          const nonUnits =
+            units !== null
+              ? candidates.filter((c) => Math.abs(c.val - units!) >= 0.001)
+              : candidates;
+          const pool = nonUnits.length > 0 ? nonUnits : candidates;
+          return pool.reduce((best, cur) => (cur.val >= best.val ? cur : best), pool[0]);
         }
         if (rIdx + 1 < limit) {
           const nextRowArr = rows[rIdx + 1] ?? [];
+          const absRow = rIdx + 1 + rowOffset;
           const below = sheet
-            ? readCellRaw(sheet, rIdx + 1 + rowOffset, cIdx, nextRowArr)
+            ? readCellRaw(sheet, absRow, cIdx, nextRowArr)
             : nextRowArr[cIdx];
           const s = cleanStr(below);
           if (s && /\d/.test(s)) {
-            return {raw: below, col: cIdx, row: rIdx + 1 + rowOffset};
+            const val = parseNumericValue(below);
+            if (val > 0) {
+              return {
+                raw: below,
+                col: cIdx,
+                row: absRow,
+                val,
+                isMoney: hasCurrencyCellHint(below, sheet, absRow, cIdx),
+              };
+            }
           }
         }
         return null;
       };
 
       if (HEADER_UNITS_LABEL_RE.test(text) && units === null) {
-        const adj = readAdjacentRightOrBelow();
-        const v = adj ? parseNumericValue(adj.raw) : 0;
-        if (v > 0) units = v;
+        const adj = readAdjacentRightOrBelow(false);
+        if (adj && adj.val > 0) units = adj.val;
       } else if (HEADER_NET_TOTAL_LABEL_RE.test(text)) {
-        const adj = readAdjacentRightOrBelow();
-        const v = adj ? parseNumericValue(adj.raw) : 0;
-        if (v > 0 && netTotalRank <= 3) {
-          netTotal = v;
-          netTotalRank = 3;
+        const adj = readAdjacentRightOrBelow(true);
+        if (adj && adj.val > 0) {
+          const betterMoney = 3 === netTotalRank && adj.isMoney && !netTotalHasMoneyHint;
+          if (3 > netTotalRank || betterMoney) {
+            netTotal = adj.val;
+            netTotalRank = 3;
+            netTotalHasMoneyHint = adj.isMoney;
+          }
         }
       } else if (HEADER_GENERIC_TOTAL_LABEL_RE.test(text)) {
-        const adj = readAdjacentRightOrBelow();
-        const v = adj ? parseNumericValue(adj.raw) : 0;
-        if (v > 0 && netTotalRank < 2) {
-          netTotal = v;
-          netTotalRank = 2;
+        const adj = readAdjacentRightOrBelow(true);
+        if (adj && adj.val > 0) {
+          const betterMoney = 2 === netTotalRank && adj.isMoney && !netTotalHasMoneyHint;
+          if (2 > netTotalRank || betterMoney) {
+            netTotal = adj.val;
+            netTotalRank = 2;
+            netTotalHasMoneyHint = adj.isMoney;
+          }
         }
       } else if (HEADER_SUBTOTAL_LABEL_RE.test(text) && subtotal === null) {
-        const adj = readAdjacentRightOrBelow();
-        const v = adj ? parseNumericValue(adj.raw) : 0;
-        if (v > 0) subtotal = v;
+        const adj = readAdjacentRightOrBelow(true);
+        if (adj && adj.val > 0) subtotal = adj.val;
       } else if (DISCOUNT_ROW_RE.test(text) && discountRate === null) {
         const pctInLabel = text.match(/(\d+(?:[.,]\d+)?)\s*%/);
         if (pctInLabel?.[1]) {
           const d = parseNumericValue(pctInLabel[1]) / 100;
           if (d > 0 && d < 0.9) discountRate = d;
         } else {
-          const adj = readAdjacentRightOrBelow();
+          const adj = readAdjacentRightOrBelow(false);
           if (adj) {
             const d = readCellDiscountFraction(adj.raw, sheet, adj.row, adj.col);
             if (d > 0 && d < 0.9) discountRate = d;
@@ -1941,7 +2137,7 @@ function scanKeyValueSummaryRows(
     }
   }
 
-  return {units, netTotal, netTotalRank, subtotal, discountRate};
+  return {units, netTotal, netTotalRank, netTotalHasMoneyHint, subtotal, discountRate};
 }
 
 function extractWorkbookDeclaredSummary(params: {
@@ -1981,10 +2177,12 @@ function extractWorkbookDeclaredSummary(params: {
   const readVal = (rIdx: number, cIdx: number, rowArr: unknown[]): unknown =>
     sheet ? readCellRaw(sheet, rIdx + rowOffset, cIdx, rowArr) : rowArr[cIdx];
 
+  const sizeColIdxSet = new Set(sizeCols.map((s) => s.idx));
   let footerUnits: number | null = null;
   const footerByCol = new Map<number, number>();
   let footerLabeledNetTotal: number | null = null;
   let footerLabeledNetTotalRank = 0;
+  let footerLabeledMoneyHint = false;
   let footerSubtotal: number | null = null;
   let footerDiscountRate: number | null = null;
 
@@ -2022,7 +2220,7 @@ function extractWorkbookDeclaredSummary(params: {
       }
       if (footerSubtotal === null) {
         for (let c = r.length - 1; c >= 0; c--) {
-          if (c === colUnits || c === colBulk) continue;
+          if (c === colUnits || c === colBulk || sizeColIdxSet.has(c)) continue;
           const s = cleanStr(readVal(fr.rowIdx, c, r));
           if (s && /\d/.test(s) && !SUBTOTAL_ROW_RE.test(s)) {
             const v = parseNumericValue(s);
@@ -2060,18 +2258,17 @@ function extractWorkbookDeclaredSummary(params: {
         }
       }
 
-      // Also check key-value total cells on this footer row (e.g. col label "Order Total" followed by money value)
+      // Check key-value total cells on this footer row (skip size/unit/bulk columns and prefer money-formatted or extended columns)
       for (let c = 0; c < r.length; c++) {
         const cellTxt = cleanStr(readVal(fr.rowIdx, c, r));
         if (!cellTxt) continue;
         const isExplicitNetOrderLabel = HEADER_NET_TOTAL_LABEL_RE.test(cellTxt);
         if (isExplicitNetOrderLabel || GRAND_TOTAL_ROW_RE.test(cellTxt)) {
-          for (let off = 1; off <= 4 && c + off < r.length; off++) {
+          const footerCands: Array<{v: number; isMoney: boolean; isExtCol: boolean}> = [];
+          for (let off = 1; off <= 6 && c + off < r.length; off++) {
             const adjCol = c + off;
-            if (adjCol === colUnits || adjCol === colBulk) continue;
+            if (adjCol === colUnits || adjCol === colBulk || sizeColIdxSet.has(adjCol)) continue;
             const adjTier = colTiers.get(adjCol);
-            // Allow key-value Order Total / Grand Total / Final Total even if stacked below a unit column;
-            // only guard generic "Total" labels against accidentally picking unit-price column cells
             if (
               !isExplicitNetOrderLabel &&
               (adjTier === 'unit' || adjTier === 'net_unit' || adjTier === 'retail')
@@ -2083,13 +2280,30 @@ function extractWorkbookDeclaredSummary(params: {
             if (adjStr && /\d/.test(adjStr)) {
               const v = parseNumericValue(adjRaw);
               if (v > 0) {
-                const rank = isExplicitNetOrderLabel ? 3 : 2;
-                if (rank >= footerLabeledNetTotalRank) {
-                  footerLabeledNetTotal = v;
-                  footerLabeledNetTotalRank = rank;
-                }
-                break;
+                footerCands.push({
+                  v,
+                  isMoney: hasCurrencyCellHint(adjRaw, sheet, fr.rowIdx + rowOffset, adjCol),
+                  isExtCol:
+                    adjTier === 'net_extended' ||
+                    adjTier === 'extended' ||
+                    adjTier === 'gross_extended',
+                });
               }
+            }
+          }
+          if (footerCands.length > 0) {
+            const best =
+              footerCands.find((fc) => fc.isExtCol && fc.isMoney) ??
+              footerCands.find((fc) => fc.isExtCol) ??
+              footerCands.find((fc) => fc.isMoney) ??
+              footerCands[footerCands.length - 1];
+            const rank = isExplicitNetOrderLabel ? 3 : 2;
+            const betterHint =
+              rank === footerLabeledNetTotalRank && best.isMoney && !footerLabeledMoneyHint;
+            if (rank > footerLabeledNetTotalRank || betterHint) {
+              footerLabeledNetTotal = best.v;
+              footerLabeledNetTotalRank = rank;
+              footerLabeledMoneyHint = best.isMoney;
             }
           }
         }
@@ -2104,6 +2318,7 @@ function extractWorkbookDeclaredSummary(params: {
   let otherUnits: number | null = null;
   let otherNetTotal: number | null = null;
   let otherNetTotalRank = 0;
+  let otherNetTotalMoneyHint = false;
   let otherSubtotal: number | null = null;
   let otherDiscountRate: number | null = null;
 
@@ -2125,9 +2340,16 @@ function extractWorkbookDeclaredSummary(params: {
         : Math.min(sRows.length, 150);
       const scanned = scanKeyValueSummaryRows(sRows, 0, scanLimit, ws, sOffset);
       if (otherUnits === null && scanned.units !== null) otherUnits = scanned.units;
-      if (scanned.netTotal !== null && scanned.netTotalRank > otherNetTotalRank) {
+      if (
+        scanned.netTotal !== null &&
+        (scanned.netTotalRank > otherNetTotalRank ||
+          (scanned.netTotalRank === otherNetTotalRank &&
+            scanned.netTotalHasMoneyHint &&
+            !otherNetTotalMoneyHint))
+      ) {
         otherNetTotal = scanned.netTotal;
         otherNetTotalRank = scanned.netTotalRank;
+        otherNetTotalMoneyHint = scanned.netTotalHasMoneyHint;
       }
       if (otherSubtotal === null && scanned.subtotal !== null) otherSubtotal = scanned.subtotal;
       if (otherDiscountRate === null && scanned.discountRate !== null) {
@@ -2164,33 +2386,77 @@ function extractWorkbookDeclaredSummary(params: {
     footerBestColIdx !== undefined ? colTiers.get(footerBestColIdx) : undefined;
   const footerCameOnlyFromUnitCol =
     footerBestTier === 'unit' || footerBestTier === 'net_unit';
-
-  let declaredNetTotal: number | null = null;
-  if (headerScan.netTotal !== null && headerScan.netTotalRank >= 3) {
-    declaredNetTotal = headerScan.netTotal;
-  } else if (otherNetTotal !== null && otherNetTotalRank >= 3) {
-    declaredNetTotal = otherNetTotal;
-  } else if (footerLabeledNetTotal !== null && footerLabeledNetTotalRank >= 3) {
-    declaredNetTotal = footerLabeledNetTotal;
-  } else if (!footerCameOnlyFromUnitCol && (footerBestColValue !== null || footerLabeledNetTotal !== null)) {
-    declaredNetTotal =
-      footerLabeledNetTotal !== null &&
-      footerDiscountRate !== null &&
-      footerBestColValue !== null &&
-      footerLabeledNetTotal < footerBestColValue
-        ? footerLabeledNetTotal
-        : (footerBestColValue ?? footerLabeledNetTotal);
-  } else if (headerScan.netTotal !== null) {
-    declaredNetTotal = headerScan.netTotal;
-  } else if (otherNetTotal !== null) {
-    declaredNetTotal = otherNetTotal;
-  } else if (footerLabeledNetTotal !== null) {
-    declaredNetTotal = footerLabeledNetTotal;
-  } else if (!footerCameOnlyFromUnitCol && footerBestColValue !== null) {
-    declaredNetTotal = footerBestColValue;
-  }
+  const footerMoneyFallback = !footerCameOnlyFromUnitCol ? footerBestColValue : null;
 
   const declaredUnits = footerUnits ?? headerScan.units ?? otherUnits ?? null;
+  const isLikelyUnitCountCollision = (
+    val: number | null,
+    hasMoneyHint: boolean,
+  ): boolean => {
+    if (val === null || declaredUnits === null || declaredUnits <= 0) return false;
+    if (Math.abs(val - declaredUnits) >= 0.001) return false;
+    if (hasMoneyHint) return false;
+    if (footerMoneyFallback !== null && footerMoneyFallback > declaredUnits * 1.5) {
+      return true;
+    }
+    return false;
+  };
+
+  let declaredNetTotal: number | null = null;
+  if (
+    headerScan.netTotal !== null &&
+    headerScan.netTotalRank >= 3 &&
+    !isLikelyUnitCountCollision(headerScan.netTotal, headerScan.netTotalHasMoneyHint)
+  ) {
+    declaredNetTotal = headerScan.netTotal;
+  } else if (
+    otherNetTotal !== null &&
+    otherNetTotalRank >= 3 &&
+    !isLikelyUnitCountCollision(otherNetTotal, otherNetTotalMoneyHint)
+  ) {
+    declaredNetTotal = otherNetTotal;
+  } else if (
+    footerLabeledNetTotal !== null &&
+    footerLabeledNetTotalRank >= 3 &&
+    !isLikelyUnitCountCollision(footerLabeledNetTotal, footerLabeledMoneyHint)
+  ) {
+    declaredNetTotal = footerLabeledNetTotal;
+  } else if (
+    footerMoneyFallback !== null ||
+    (footerLabeledNetTotal !== null &&
+      !isLikelyUnitCountCollision(footerLabeledNetTotal, footerLabeledMoneyHint))
+  ) {
+    const cleanFooterLabeled =
+      footerLabeledNetTotal !== null &&
+      !isLikelyUnitCountCollision(footerLabeledNetTotal, footerLabeledMoneyHint)
+        ? footerLabeledNetTotal
+        : null;
+    declaredNetTotal =
+      cleanFooterLabeled !== null &&
+      footerDiscountRate !== null &&
+      footerMoneyFallback !== null &&
+      cleanFooterLabeled < footerMoneyFallback
+        ? cleanFooterLabeled
+        : (footerMoneyFallback ?? cleanFooterLabeled);
+  } else if (
+    headerScan.netTotal !== null &&
+    !isLikelyUnitCountCollision(headerScan.netTotal, headerScan.netTotalHasMoneyHint)
+  ) {
+    declaredNetTotal = headerScan.netTotal;
+  } else if (
+    otherNetTotal !== null &&
+    !isLikelyUnitCountCollision(otherNetTotal, otherNetTotalMoneyHint)
+  ) {
+    declaredNetTotal = otherNetTotal;
+  } else if (
+    footerLabeledNetTotal !== null &&
+    !isLikelyUnitCountCollision(footerLabeledNetTotal, footerLabeledMoneyHint)
+  ) {
+    declaredNetTotal = footerLabeledNetTotal;
+  } else if (footerMoneyFallback !== null) {
+    declaredNetTotal = footerMoneyFallback;
+  }
+
   const declaredGrossTotal = footerSubtotal ?? headerScan.subtotal ?? otherSubtotal ?? null;
   const declaredDiscountRate =
     footerDiscountRate ?? headerScan.discountRate ?? otherDiscountRate ?? null;
@@ -2502,18 +2768,78 @@ function verifyAndSelectOrderValues(params: {
     }
   }
 
-  // Determine authoritative targetDeclaredValue: ignore a unit-column footer sum if ANY extended/computed strategy disagrees with it!
+  // Determine authoritative targetDeclaredValue: ignore a unit-column footer sum or unit-count collision if ANY extended/computed strategy disagrees with it!
+  const itemTotalUnits = itemRows.reduce((s, r) => s + r.units, 0);
+  const effectiveDeclaredUnits =
+    declared.declaredUnits !== null && declared.declaredUnits > 0
+      ? declared.declaredUnits
+      : itemTotalUnits;
   let targetDeclaredValue = declared.declaredNetTotal;
+  if (
+    targetDeclaredValue !== null &&
+    effectiveDeclaredUnits > 0 &&
+    Math.abs(targetDeclaredValue - effectiveDeclaredUnits) < 0.001 &&
+    strategies.some(
+      (s) =>
+        !s.isRetail &&
+        !s.isUnitDirectFallback &&
+        s.sum > effectiveDeclaredUnits * 1.5,
+    ) &&
+    !strategies.some(
+      (s) =>
+        !s.isRetail &&
+        !s.isUnitDirectFallback &&
+        Math.abs(s.sum - targetDeclaredValue!) < 0.05,
+    )
+  ) {
+    targetDeclaredValue = null;
+  }
   if (
     targetDeclaredValue === null &&
     declared.footerByCol.size > 0
   ) {
-    const firstFooterEntry = [...declared.footerByCol.entries()].find(
-      ([cIdx]) => colTiers.get(cIdx) !== 'unit' && colTiers.get(cIdx) !== 'net_unit' && colTiers.get(cIdx) !== 'retail',
-    );
+    const hasMoneyStrategyAboveUnits =
+      effectiveDeclaredUnits > 0 &&
+      strategies.some(
+        (s) =>
+          !s.isRetail &&
+          !s.isUnitDirectFallback &&
+          s.sum > effectiveDeclaredUnits * 1.5,
+      );
+    const firstFooterEntry = [...declared.footerByCol.entries()].find(([cIdx, val]) => {
+      const tier = colTiers.get(cIdx);
+      if (tier === 'unit' || tier === 'net_unit' || tier === 'retail') return false;
+      if (
+        hasMoneyStrategyAboveUnits &&
+        effectiveDeclaredUnits > 0 &&
+        Math.abs(val - effectiveDeclaredUnits) < 0.001
+      ) {
+        return false;
+      }
+      return true;
+    });
     if (firstFooterEntry) {
       targetDeclaredValue = firstFooterEntry[1];
     }
+  }
+  if (
+    targetDeclaredValue !== null &&
+    effectiveDeclaredUnits > 0 &&
+    Math.abs(targetDeclaredValue - effectiveDeclaredUnits) < 0.001 &&
+    strategies.some(
+      (s) =>
+        !s.isRetail &&
+        !s.isUnitDirectFallback &&
+        s.sum > effectiveDeclaredUnits * 1.5,
+    ) &&
+    !strategies.some(
+      (s) =>
+        !s.isRetail &&
+        !s.isUnitDirectFallback &&
+        Math.abs(s.sum - targetDeclaredValue!) < 0.05,
+    )
+  ) {
+    targetDeclaredValue = null;
   }
 
   // Unit-price trap detector: returns true when an unmultiplied strategy holds per-unit values instead of extended line totals
@@ -2843,20 +3169,7 @@ function parseOrderMatrix(
       'Tg',
     ]),
     bulk: findHeaderIndex(headers, ['BULK', 'Bulk Qty', 'Bulk Units']),
-    retailPrice: findHeaderIndex(headers, [
-      'Extended Retail',
-      'Total Retail',
-      'Retail Total',
-      'Retail Value',
-      'Retail Price',
-      'Unit Retail',
-      'Retail',
-      'MSRP',
-      'RRP',
-      'Prezzo Retail',
-      'Prezzo Pubblico',
-      'Listino',
-    ]),
+    retailPrice: findHeaderIndex(headers, RETAIL_HEADERS),
     season: findHeaderIndex(headers, ['Season', 'Stagione', 'Collection', 'Collezione']),
   };
 
@@ -2903,6 +3216,16 @@ function parseOrderMatrix(
   for (let c = 0; c < maxCols; c++) {
     const tier = classifyValueColumnTier(headers[c] ?? '', c, excludedCols);
     if (tier) colTiers.set(c, tier);
+  }
+
+  const retailColumns = collectRetailColumns(headers, excludedCols);
+  if (col.retailPrice >= 0 && !retailColumns.some((rc) => rc.idx === col.retailPrice)) {
+    const hdr = cleanStr(headers[col.retailPrice]);
+    const stripped = stripHeaderDecorations(hdr);
+    const isExt =
+      matchesAnyHeaderCandidate(hdr, EXTENDED_RETAIL_HEADERS) ||
+      /\b(?:total|totale|ext|extended|amount|value|valore|importo)\b/i.test(stripped);
+    retailColumns.unshift({idx: col.retailPrice, kind: isExt ? 'extended' : 'unit', priority: 5});
   }
 
   const candidateItems: ParsedItemCandidateRow[] = [];
@@ -3084,6 +3407,44 @@ function parseOrderMatrix(
   let fileUnits = 0;
   let fileValue = 0;
 
+  const readSheetRetailNumber = (rowIdx: number, rowArr: unknown[], cIdx: number): number => {
+    const rawVal = readCell(rowIdx, cIdx, rowArr);
+    const parsedVal = parseNumericValue(rawVal);
+    if (parsedVal > 0) return parsedVal;
+    if (sheet) {
+      const absRow = rowIdx + rowOffset;
+      const addr = XLSX.utils.encode_cell({r: absRow, c: cIdx});
+      const cell = sheet[addr] as XLSX.CellObject | undefined;
+      if (cell && typeof cell.f === 'string' && cell.f.trim()) {
+        const evalVal = evaluateSimpleFormulaExpression(cell.f, sheet, new Set([addr]));
+        if (evalVal > 0) return evalVal;
+      }
+    }
+    return 0;
+  };
+
+  // Resolve ambiguous bare 'Retail' columns once using multi-unit rows vs verified cost
+  const ambiguousExtendedMap = new Map<number, boolean>();
+  for (const rc of retailColumns) {
+    if (rc.kind !== 'ambiguous') continue;
+    let unitVotes = 0;
+    let extVotes = 0;
+    for (let cIdxCheck = 0; cIdxCheck < candidateItems.length; cIdxCheck++) {
+      const cand = candidateItems[cIdxCheck];
+      if (cand.units < 2) continue;
+      const rowCost = verification.chosenValues[cIdxCheck] ?? 0;
+      if (rowCost <= 0) continue;
+      const rVal = readSheetRetailNumber(cand.rowIdx, cand.rowArr, rc.idx);
+      if (rVal <= 0) continue;
+      if (rVal <= rowCost * 1.15 && rVal * cand.units >= rowCost * 1.25) {
+        unitVotes++;
+      } else if (rVal >= rowCost * 1.25) {
+        extVotes++;
+      }
+    }
+    ambiguousExtendedMap.set(rc.idx, extVotes > unitVotes);
+  }
+
   for (let idx = 0; idx < candidateItems.length; idx++) {
     const item = candidateItems[idx];
     const i = item.rowIdx;
@@ -3168,14 +3529,26 @@ function parseOrderMatrix(
         : '';
 
     let retailValue: number | undefined;
-    if (col.retailPrice >= 0) {
-      const rNum = parseNumericValue(readCell(i, col.retailPrice, r));
-      if (rNum > 0) {
-        const retailHdr = normalizeHeaderLabel(headers[col.retailPrice] ?? '');
-        const isExtendedRetail = /\b(?:total|totale|ext|extended|amount|value)\b/i.test(
-          retailHdr,
-        );
-        retailValue = isExtendedRetail ? rNum : units > 0 ? rNum * units : rNum;
+    if (retailColumns.length > 0) {
+      let fallbackExtendedRetail: number | undefined;
+      for (const rc of retailColumns) {
+        const rNum = readSheetRetailNumber(i, r, rc.idx);
+        if (rNum <= 0) continue;
+        if (rc.kind === 'extended') {
+          if (units >= 2 && value > 0 && rNum < value * 1.05) {
+            if (fallbackExtendedRetail === undefined) fallbackExtendedRetail = rNum;
+            continue;
+          }
+          retailValue = rNum;
+          break;
+        }
+        const treatAsExt =
+          rc.kind === 'ambiguous' ? Boolean(ambiguousExtendedMap.get(rc.idx)) : false;
+        retailValue = treatAsExt ? rNum : units > 0 ? rNum * units : rNum;
+        break;
+      }
+      if (retailValue === undefined && fallbackExtendedRetail !== undefined) {
+        retailValue = fallbackExtendedRetail;
       }
     }
 
@@ -3211,7 +3584,27 @@ function parseOrderMatrix(
     });
   }
 
-  // Backfill image across rows sharing the same Style Number + Color Name (or Style Number)
+  // Backfill image and missing unit Retail across rows sharing the same Style Number + Color (or Style Number / Name) within this sheet
+  const unitRetailByKey = new Map<string, number>();
+  const unitRetailByStyle = new Map<string, number>();
+  const unitRetailByName = new Map<string, number>();
+  for (const row of rows) {
+    if (typeof row.retailValue === 'number' && row.retailValue > 0 && row.units > 0) {
+      const unitR = row.retailValue / row.units;
+      if (row.styleNumber && row.colorCode) {
+        const k = `${row.styleNumber}|${row.colorCode}`;
+        if (!unitRetailByKey.has(k)) unitRetailByKey.set(k, unitR);
+      }
+      if (row.styleNumber && !unitRetailByStyle.has(row.styleNumber)) {
+        unitRetailByStyle.set(row.styleNumber, unitR);
+      }
+      const normNm = normalizeToken(row.styleName);
+      if (normNm && !unitRetailByName.has(normNm)) {
+        unitRetailByName.set(normNm, unitR);
+      }
+    }
+  }
+
   for (const row of rows) {
     if (!row.image) {
       const styleColorTextKey = `${row.styleNumber || normalizeToken(row.styleName)}|${normalizeToken(row.colorName)}`;
@@ -3220,6 +3613,17 @@ function parseOrderMatrix(
         imageByStyleColor.get(styleColorTextKey) ||
         imageByStyle.get(styleKey) ||
         '';
+    }
+    if ((row.retailValue === undefined || row.retailValue <= 0) && row.units > 0) {
+      const k = row.styleNumber && row.colorCode ? `${row.styleNumber}|${row.colorCode}` : '';
+      const normNm = normalizeToken(row.styleName);
+      const unitR =
+        (k ? unitRetailByKey.get(k) : undefined) ??
+        (row.styleNumber ? unitRetailByStyle.get(row.styleNumber) : undefined) ??
+        (normNm ? unitRetailByName.get(normNm) : undefined);
+      if (unitR && unitR > 0) {
+        row.retailValue = unitR * row.units;
+      }
     }
   }
 
@@ -3310,6 +3714,125 @@ function pickBestOrderSheetName(wb: XLSX.WorkBook): string | undefined {
   return wb.SheetNames[0];
 }
 
+function extractWorkbookRetailLookup(
+  wb: XLSX.WorkBook,
+  primarySheetName?: string,
+): {
+  byKey: Map<string, number>;
+  byStyle: Map<string, number>;
+  byName: Map<string, number>;
+} {
+  const byKey = new Map<string, number>();
+  const byStyle = new Map<string, number>();
+  const byName = new Map<string, number>();
+  if (wb.SheetNames.length <= 1) return {byKey, byStyle, byName};
+
+  for (const sName of wb.SheetNames) {
+    if (primarySheetName && sName === primarySheetName) continue;
+    const ws = wb.Sheets[sName];
+    if (!ws) continue;
+    const sOffset = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;
+    const sRows = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+      header: 1,
+      defval: null,
+    });
+    if (sRows.length < 2) continue;
+
+    let hdrIdx = -1;
+    for (let r = 0; r < Math.min(40, sRows.length); r++) {
+      const rowStrs = (sRows[r] ?? []).map((c) => String(c ?? ''));
+      const retailMatches = collectRetailColumns(rowStrs, new Set());
+      const stNumCol = findHeaderIndex(rowStrs, [
+        'Style Number',
+        'Style #',
+        'Style Code',
+        'ID Joor',
+        'Style Name',
+        'Model',
+        'Modello',
+      ]);
+      if (retailMatches.length > 0 && stNumCol >= 0) {
+        hdrIdx = r;
+        break;
+      }
+    }
+    if (hdrIdx < 0) continue;
+
+    const sHeaders = (sRows[hdrIdx] ?? []).map((c) => String(c ?? ''));
+    const cStyleNum = findHeaderIndex(sHeaders, [
+      'Style Number',
+      'Style #',
+      'Style Code',
+      'ID Joor',
+      'Identifier',
+    ]);
+    const cStyleName = findHeaderIndex(sHeaders, [
+      'Style Name',
+      'Model',
+      'Model Name',
+      'Style',
+      'Modello',
+    ]);
+    const cColorCode = findHeaderIndex(sHeaders, ['Color Code', 'Color #', 'Color']);
+    const cUnits = findHeaderIndex(sHeaders, [
+      'Units',
+      'Total Units',
+      'Ordered Units',
+      'Qty',
+      'Quantity',
+      'Pcs',
+      'Pezzi',
+    ]);
+    const excl = new Set<number>();
+    [cStyleNum, cStyleName, cColorCode, cUnits].forEach((c) => {
+      if (c >= 0) excl.add(c);
+    });
+    const retailCols = collectRetailColumns(sHeaders, excl);
+    if (retailCols.length === 0) continue;
+
+    for (let r = hdrIdx + 1; r < sRows.length; r++) {
+      const rowArr = sRows[r] ?? [];
+      const rawStNum = cStyleNum >= 0 ? cleanStr(readCellRaw(ws, r + sOffset, cStyleNum, rowArr)) : '';
+      const rawStNm = cStyleName >= 0 ? cleanStr(readCellRaw(ws, r + sOffset, cStyleName, rowArr)) : '';
+      const rawCol = cColorCode >= 0 ? cleanStr(readCellRaw(ws, r + sOffset, cColorCode, rowArr)) : '';
+      const rowUnits = cUnits >= 0 ? parseNumericValue(readCellRaw(ws, r + sOffset, cUnits, rowArr)) : 0;
+
+      const [stPart = '', splitCol = ''] = rawStNum.split(/\|+|;\|+/);
+      const stDigits = normalizeDigits(stPart);
+      const colDigits =
+        extractColorDigitsFromLabel(splitCol) || extractColorDigitsFromLabel(rawCol);
+      if (!stDigits && !rawStNm) continue;
+
+      let unitRetail = 0;
+      for (const rc of retailCols) {
+        const rawR = readCellRaw(ws, r + sOffset, rc.idx, rowArr);
+        let rVal = parseNumericValue(rawR);
+        if (rVal <= 0) {
+          const addr = XLSX.utils.encode_cell({r: r + sOffset, c: rc.idx});
+          const cell = ws[addr] as XLSX.CellObject | undefined;
+          if (cell && typeof cell.f === 'string' && cell.f.trim()) {
+            rVal = evaluateSimpleFormulaExpression(cell.f, ws, new Set([addr]));
+          }
+        }
+        if (rVal > 0) {
+          unitRetail = rc.kind === 'extended' && rowUnits > 1 ? rVal / rowUnits : rVal;
+          break;
+        }
+      }
+      if (unitRetail <= 0) continue;
+
+      if (stDigits && colDigits) {
+        const k = `${stDigits}|${colDigits}`;
+        if (!byKey.has(k)) byKey.set(k, unitRetail);
+      }
+      if (stDigits && !byStyle.has(stDigits)) byStyle.set(stDigits, unitRetail);
+      const normNm = normalizeToken(rawStNm);
+      if (normNm && !byName.has(normNm)) byName.set(normNm, unitRetail);
+    }
+  }
+  return {byKey, byStyle, byName};
+}
+
 export async function parseOrderXlsx(
   buffer: ArrayBuffer,
   options?: {
@@ -3373,6 +3896,25 @@ export async function parseOrderXlsx(
       workbook: wb,
       sheetName,
     });
+    if (
+      wb.SheetNames.length > 1 &&
+      result.rows.some((row) => (row.retailValue === undefined || row.retailValue <= 0) && row.units > 0)
+    ) {
+      const wbRetail = extractWorkbookRetailLookup(wb, sheetName);
+      for (const row of result.rows) {
+        if ((row.retailValue === undefined || row.retailValue <= 0) && row.units > 0) {
+          const k = row.styleNumber && row.colorCode ? `${row.styleNumber}|${row.colorCode}` : '';
+          const normNm = normalizeToken(row.styleName);
+          const unitR =
+            (k ? wbRetail.byKey.get(k) : undefined) ??
+            (row.styleNumber ? wbRetail.byStyle.get(row.styleNumber) : undefined) ??
+            (normNm ? wbRetail.byName.get(normNm) : undefined);
+          if (unitR && unitR > 0) {
+            row.retailValue = unitR * row.units;
+          }
+        }
+      }
+    }
   } catch (err) {
     revokeUrlList(createdUrls);
     throw err;
@@ -3441,11 +3983,26 @@ export function parseOrderPdfLines(
   const extractMetricsFromLine = (
     line: string,
     afterIdx = 0,
-  ): {units: number; value: number} => {
+  ): {units: number; value: number; retailValue?: number} => {
     const tail = line.slice(afterIdx);
+    let retailValue: number | undefined;
+    const extRetailMatch = tail.match(
+      /(?:Total\s*Retail|Ext(?:ended)?\s*Retail|Totale\s*Retail|Valore\s*Retail)\s*[:\-]?\s*(?:€|\bEUR\b|\$|\bUSD\b)?\s*([\d.,]+)/i,
+    );
+    const unitRetailMatch = tail.match(
+      /(?:Sugg\.?\s*Retail|Suggested\s*Retail|Retail(?:\s*Price)?|SRP|MSRP|RRP|Prezzo\s*(?:Retail|Consigliato|Pubblico))\s*[:\-]?\s*(?:€|\bEUR\b|\$|\bUSD\b)?\s*([\d.,]+)/i,
+    );
+
+    const cleanedTailForWholesale = tail
+      .replace(
+        /(?:Total\s*Retail|Ext(?:ended)?\s*Retail|Totale\s*Retail|Valore\s*Retail|Sugg\.?\s*Retail|Suggested\s*Retail|Retail(?:\s*Price)?|SRP|MSRP|RRP|Prezzo\s*(?:Retail|Consigliato|Pubblico))\s*[:\-]?\s*(?:€|\bEUR\b|\$|\bUSD\b)?\s*[\d.,]+(?:\s*(?:€|\bEUR\b|\$|\bUSD\b))?/gi,
+        ' ',
+      )
+      .trim();
+
     let value = 0;
-    const prefixCurr = tail.match(/(?:€|\bEUR\b|\$|\bUSD\b)\s*([\d.,]+)/i);
-    const suffixCurr = tail.match(/([\d.,]+)\s*(?:€|\bEUR\b|\$|\bUSD\b)/i);
+    const prefixCurr = cleanedTailForWholesale.match(/(?:€|\bEUR\b|\$|\bUSD\b)\s*([\d.,]+)/i);
+    const suffixCurr = cleanedTailForWholesale.match(/([\d.,]+)\s*(?:€|\bEUR\b|\$|\bUSD\b)/i);
     if (prefixCurr) {
       value = parseNumericValue(prefixCurr[1]);
     } else if (suffixCurr) {
@@ -3453,13 +4010,13 @@ export function parseOrderPdfLines(
     }
 
     let units = 0;
-    const explicitUnits = tail.match(
+    const explicitUnits = cleanedTailForWholesale.match(
       /(?:Units|Qty|Total\s*Units|Pcs|Qta|Pezzi)\s*[:\-]?\s*(\d+)/i,
     );
     if (explicitUnits) {
       units = parseNumericValue(explicitUnits[1]);
     } else {
-      const cleanedTail = tail.replace(/\(\d{3,4}(?:\s+\d{3,4})*\)/g, ' ');
+      const cleanedTail = cleanedTailForWholesale.replace(/\(\d{3,4}(?:\s+\d{3,4})*\)/g, ' ');
       const nums = cleanedTail.match(/\b\d{1,5}(?:[.,]\d{2})?\b/g) ?? [];
       const ints: number[] = [];
       const decimals: number[] = [];
@@ -3478,7 +4035,15 @@ export function parseOrderPdfLines(
         value = ints[ints.length - 1];
       }
     }
-    return {units, value};
+
+    if (extRetailMatch?.[1]) {
+      const r = parseNumericValue(extRetailMatch[1]);
+      if (r > 0) retailValue = r;
+    } else if (unitRetailMatch?.[1]) {
+      const ur = parseNumericValue(unitRetailMatch[1]);
+      if (ur > 0) retailValue = units > 0 ? ur * units : ur;
+    }
+    return {units, value, retailValue};
   };
 
   let inCustomerDetailsBlock = false;
@@ -3599,7 +4164,7 @@ export function parseOrderPdfLines(
           else if (prefixName) currentStyleName = prefixName;
         }
 
-        let {units, value} = extractMetricsFromLine(
+        let {units, value, retailValue} = extractMetricsFromLine(
           line,
           (m.index ?? 0) + m[0].length,
         );
@@ -3607,6 +4172,7 @@ export function parseOrderPdfLines(
           const nextMetrics = extractMetricsFromLine(lines[i + 1], 0);
           units = nextMetrics.units;
           value = nextMetrics.value;
+          if (retailValue === undefined) retailValue = nextMetrics.retailValue;
         }
 
         const styleNumber = normalizeDigits(stNum);
@@ -3645,6 +4211,7 @@ export function parseOrderPdfLines(
           units,
           value,
           origValue: value,
+          retailValue,
           retailer: currentRetailer,
           category: currentCategory,
           subcategory: '—',
@@ -3661,11 +4228,12 @@ export function parseOrderPdfLines(
     if (labeledColorMatch && currentStyleNumber) {
       const colorRaw = labeledColorMatch[1].trim();
       const colorText = colorRaw.replace(/\s+(?:Units|Qty|Total|€|\$).*$/i, '').trim();
-      let {units, value} = extractMetricsFromLine(line, 0);
+      let {units, value, retailValue} = extractMetricsFromLine(line, 0);
       if (units === 0 && value === 0 && i + 1 < lines.length) {
         const nextMetrics = extractMetricsFromLine(lines[i + 1], 0);
         units = nextMetrics.units;
         value = nextMetrics.value;
+        if (retailValue === undefined) retailValue = nextMetrics.retailValue;
       }
       const parensDigits = colorText.match(/\((\d{3,4}(?:\s+\d{3,4})*)\)/)?.[1] ?? '';
       const colorDigits = normalizeDigits(parensDigits || colorText);
@@ -3697,6 +4265,7 @@ export function parseOrderPdfLines(
         units,
         value,
         origValue: value,
+        retailValue,
         retailer: currentRetailer,
         category: currentCategory,
         subcategory: '—',
@@ -4074,6 +4643,42 @@ export async function parseOrderXlsBatch(
   }
 
   replaceActiveEmbeddedBlobUrls(batchBlobUrls);
+
+  // Cross-file backfill of missing Retail values using exact matching SKUs present in other attached files of the same batch
+  const batchUnitRetailByKey = new Map<string, number>();
+  const batchUnitRetailByStyle = new Map<string, number>();
+  const batchUnitRetailByName = new Map<string, number>();
+  for (const row of mergedRows) {
+    if (typeof row.retailValue === 'number' && row.retailValue > 0 && row.units > 0) {
+      const unitR = row.retailValue / row.units;
+      if (row.styleNumber && row.colorCode) {
+        const k = `${row.styleNumber}|${row.colorCode}`;
+        if (!batchUnitRetailByKey.has(k)) batchUnitRetailByKey.set(k, unitR);
+      }
+      if (row.styleNumber && !batchUnitRetailByStyle.has(row.styleNumber)) {
+        batchUnitRetailByStyle.set(row.styleNumber, unitR);
+      }
+      const normNm = normalizeToken(row.styleName);
+      if (normNm && !batchUnitRetailByName.has(normNm)) {
+        batchUnitRetailByName.set(normNm, unitR);
+      }
+    }
+  }
+  if (batchUnitRetailByKey.size > 0 || batchUnitRetailByStyle.size > 0 || batchUnitRetailByName.size > 0) {
+    for (const row of mergedRows) {
+      if ((row.retailValue === undefined || row.retailValue <= 0) && row.units > 0) {
+        const k = row.styleNumber && row.colorCode ? `${row.styleNumber}|${row.colorCode}` : '';
+        const normNm = normalizeToken(row.styleName);
+        const unitR =
+          (k ? batchUnitRetailByKey.get(k) : undefined) ??
+          (row.styleNumber ? batchUnitRetailByStyle.get(row.styleNumber) : undefined) ??
+          (normNm ? batchUnitRetailByName.get(normNm) : undefined);
+        if (unitR && unitR > 0) {
+          row.retailValue = unitR * row.units;
+        }
+      }
+    }
+  }
 
   return {
     rows: mergedRows,
