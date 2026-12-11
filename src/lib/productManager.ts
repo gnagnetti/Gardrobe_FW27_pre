@@ -8,6 +8,7 @@ import {
   normalizeMacroAnalisiValue,
   RECOMMENDED_TOP_BOTTOM_RATIO_TARGET,
   RECOMMENDED_TOP_BOTTOM_SKU_RATIO,
+  resolveLuisaColorCode,
   resolveMacroAnalisi,
   type MacroAnalisiCategory,
 } from './macroAnalisiDb';
@@ -1251,19 +1252,31 @@ export function analyzeColorMatrix(
   const catLabels = PM_CATEGORY_LABELS[lang];
   const refByKey = new Map<string, RefRow>();
   const colorCodeToName = new Map<string, string>();
+  const addColorCodeEntry = (rawCode: string, label: string) => {
+    const cleanLbl = label.trim();
+    if (!rawCode || !cleanLbl || /^\d+$/.test(cleanLbl)) return;
+    const digitsOnly = rawCode.replace(/\D/g, '');
+    if (digitsOnly) {
+      const noZero = digitsOnly.replace(/^0+/, '');
+      if (noZero && !colorCodeToName.has(noZero)) colorCodeToName.set(noZero, cleanLbl);
+      if (digitsOnly.length >= 10) {
+        const prefix4 = digitsOnly.padStart(12, '0').slice(0, 4);
+        if (!colorCodeToName.has(prefix4)) colorCodeToName.set(prefix4, cleanLbl);
+      } else if (digitsOnly.length <= 4) {
+        const pad4 = digitsOnly.padStart(4, '0');
+        if (!colorCodeToName.has(pad4)) colorCodeToName.set(pad4, cleanLbl);
+      }
+    }
+  };
   for (const ref of refRows) {
     if (ref.key && !refByKey.has(ref.key)) refByKey.set(ref.key, ref);
     if (ref.colorCode) {
-      const digits = (ref.rawColorCode || ref.colorCode).replace(/\D/g, '').replace(/^0+/, '');
-      if (digits && !colorCodeToName.has(digits)) {
-        colorCodeToName.set(digits, ref.colorCode);
-      }
+      addColorCodeEntry(ref.rawColorCode || ref.colorCode, ref.colorCode);
     }
   }
   for (const o of orders) {
-    const digits = (o.colorCode || '').replace(/\D/g, '').replace(/^0+/, '');
-    if (digits && o.colorName && !colorCodeToName.has(digits)) {
-      colorCodeToName.set(digits, o.colorName);
+    if (o.colorCode && o.colorName) {
+      addColorCodeEntry(o.colorCode, o.colorName);
     }
   }
 
@@ -1277,11 +1290,7 @@ export function analyzeColorMatrix(
 
   for (const row of sellOutRows) {
     const rawColor = row.color.trim();
-    const colorDigitsOnly = /^\d{3,12}$/.test(rawColor)
-      ? rawColor.replace(/^0+/, '')
-      : '';
-    const resolvedColor =
-      (colorDigitsOnly && colorCodeToName.get(colorDigitsOnly)) || rawColor;
+    const resolvedColor = resolveLuisaColorCode(rawColor, colorCodeToName);
     const purchased = Math.max(0, row.purchased);
     const soldFP = Math.max(0, row.soldFullPrice ?? row.sold);
 

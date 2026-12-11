@@ -1,0 +1,341 @@
+﻿Nome_Punto_Vendita;Categoria_Merceologica;Modello;Codice_Colore;Taglia;Pezzi_Ordinati_Sell_In;Costo_Sell_In_EUR;Prezzo_Sell_Out_EUR;Pezzi_venduti_Sell_Out;Giacenza_Attuale_Pz;Sell_Out_Pct
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Menelao;0101;S;4;118;398;4;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Menelao;0101;M;3;118;398;3;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Menelao;0101;L;3;118;398;3;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Meritare;0319;S;3;108;363;3;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Meritare;0319;M;2;108;363;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Meritare;0319;L;3;108;363;3;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Meritare;0319;XL;2;108;363;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Manos F;0101;S;1;75;253;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Manos F;0101;M;2;75;253;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Manos F;0101;L;2;75;253;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Manos F;0101;XL;1;75;253;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Marius;3358;S;2;112;378;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Marius;3358;M;1;112;378;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Marius;3358;L;2;112;378;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Morenita;0101;S;1;136;459;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Morenita;0101;M;1;136;459;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Morenita;0101;L;2;136;459;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Zagra;3192;S;1;140;472;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Zagra;3192;M;1;140;472;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Zagra;3192;L;2;140;472;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Casistica;1151;S;1;136;459;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Casistica;1151;M;1;136;459;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Casistica;1151;L;1;136;459;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lanterne;0921;S;1;112;378;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lanterne;0921;M;1;112;378;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lanterne;0921;L;1;112;378;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Liquorosa;0101;S;1;171;579;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Liquorosa;0101;M;1;171;579;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Liquorosa;0101;L;1;171;579;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lotty;4625;S;1;143;485;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lotty;4625;L;2;143;485;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Maggiolone;0202;M;1;108;363;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Maggiolone;0202;L;1;108;363;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Maggiolone;0202;XL;1;108;363;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Maratea;0101;S;1;124;418;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Maratea;0101;M;1;124;418;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Maratea;0101;L;1;124;418;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Zambrone;0470;M;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Zambrone;0470;L;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Zambrone;0470;XL;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Casilda;0838;S;1;79;266;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Casilda;0838;XL;1;79;266;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Costanzo;1111;S;1;84;283;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Costanzo;1111;M;1;84;283;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Ladulas;0813;S;2;159;540;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lisiana;0202;M;1;116;391;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lisiana;0202;L;1;116;391;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Maestosita;0202;M;2;147;499;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Malu;0101;S;2;79;266;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Moralita;2050;M;1;127;431;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Moralita;2050;L;1;127;431;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Caprese B;0101;XL;1;92;311;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Laconico;0921;M;1;58;195;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Mossa G;0970;L;1;68;228;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Zano;0428;L;1;140;472;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Mossa G;0970;U;9;68;228;0;9;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Caprese B;0101;U;7;92;311;0;7;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Malu;0101;U;7;79;266;0;7;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Maestosita;0202;U;6;147;499;0;6;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Casistica;1151;U;5;136;459;0;5;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Manos F;0101;U;5;75;253;0;5;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Laviano;4626;U;4;118;398;1;3;25
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Mano H;0202;U;4;75;253;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Messier;1936;U;4;131;444;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Morenita;0101;U;4;136;459;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Laconico;0921;U;3;58;195;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Matri;0101;U;3;151;512;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Meritare;0319;U;3;108;363;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Zano;0428;U;3;140;472;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Casilda;0838;U;2;79;266;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Costanzo;1111;U;2;84;283;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lotty;4625;U;2;143;485;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Marius;3358;U;2;112;378;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Ladulas;0813;U;1;159;540;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lanterne;0921;U;1;112;378;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Lisiana;0202;U;1;116;391;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Maggiolone;0202;U;1;108;363;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Moralita;2050;U;1;127;431;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Maglieria;Zambrone;0470;U;1;131;444;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Marsela;0101;S;2;143;485;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Marsela;0101;M;2;143;485;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Marsela;0101;L;3;143;485;3;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Summit;0101;S;2;243;823;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Summit;0101;M;2;243;823;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Summit;0101;L;1;243;823;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Madira;0101;S;1;124;418;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Madira;0101;L;2;124;418;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Maica;2050;S;1;100;337;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Maica;2050;M;1;100;337;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Maica;2050;L;1;100;337;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mamas;0101;S;1;157;533;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mamas;0101;M;1;157;533;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mamas;0101;XL;1;157;533;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Menola;2435;M;1;156;527;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Menola;2435;L;2;156;527;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Socio;0963;S;1;231;782;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Socio;0963;M;1;231;782;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Socio;0963;L;1;231;782;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sommaria;4606;S;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sommaria;4606;M;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sommaria;4606;L;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Soriano;3439;S;1;259;877;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Soriano;3439;M;1;259;877;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Soriano;3439;L;1;259;877;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sportivo;2226;S;1;263;891;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sportivo;2226;M;1;263;891;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sportivo;2226;L;1;263;891;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Cinguettio;0835;M;1;124;418;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Cinguettio;0835;L;1;124;418;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Cuoricino;0838;S;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Cuoricino;0838;M;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mantes;3390;L;1;179;607;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mantes;3390;XL;1;179;607;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Micologia;1117;M;1;183;620;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Micologia;1117;L;1;183;620;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mity;3374;M;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mity;3374;L;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sillabario;2206;S;1;268;910;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sillabario;2206;M;1;268;910;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sinuosita;0101;S;1;279;945;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sinuosita;0101;L;1;279;945;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Statuetta;1291;M;2;179;607;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Stromboli;0101;M;1;286;971;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Stromboli;0101;XL;1;286;971;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Supporre;2328;S;1;250;849;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Supporre;2328;L;1;250;849;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Cremina;0101;L;1;140;472;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Merende;2234;S;1;143;485;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sarmoneta;0101;M;1;237;803;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Scanio;2219;S;1;286;971;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sigle;1210;L;1;235;797;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Strumento;1206;L;1;266;904;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sancire;4575;42;1;207;701;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sancire;4575;44;2;207;701;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sancire;4575;46;2;207;701;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sognatrice;3360;42;2;203;688;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sognatrice;3360;44;2;203;688;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Svolta;3404;42;2;187;634;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Svolta;3404;44;2;187;634;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Soana;0101;42;1;211;714;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Soana;0101;44;1;211;714;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Soana;0101;46;1;211;714;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Stafilo;3261;42;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Stafilo;3261;46;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Stafilo;3261;48;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sciantal;3285;42;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sciantal;3285;48;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Seduta;3417;44;1;207;701;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Seduta;3417;46;1;207;701;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sarat;2710;44;1;187;634;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Serafica;2046;42;1;171;579;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Serieta;3274;42;1;207;701;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Spettatore;3331;42;1;219;611;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Strass;0101;46;1;215;729;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Stromboli;0101;U;7;286;971;0;7;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Statuetta;1291;U;6;179;607;0;6;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sarmoneta;0101;U;5;237;803;0;5;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Strumento;1206;U;5;266;904;0;5;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Cirillo;1111;U;4;127;431;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Marsela;0101;U;4;143;485;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Scoprire;0101;U;4;259;877;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Summit;0101;U;4;243;823;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Madira;0101;U;3;124;418;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sarat;2710;U;3;187;634;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Segreteria;1751;U;3;0;0;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Serafica;2046;U;3;171;579;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sospiri;3370;U;3;207;701;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Squadratura;0101;U;3;215;729;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Statuaria;0202/0202;U;3;235;797;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Cremina;0101;U;2;140;472;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Cuoricino;0838;U;2;131;444;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Maica;2050;U;2;100;337;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mantes;3390;U;2;179;607;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Menola;2435;U;2;156;527;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Merende;2234;U;2;143;485;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Micologia;1117;U;2;183;620;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sarzana;0973;U;2;199;675;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Saturnio;0947;U;2;279;945;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Scanio;2219;U;2;286;971;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sciantal;3285;U;2;195;662;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Seduta;3417;U;2;207;701;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Serieta;3274;U;2;207;701;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sigle;1210;U;2;235;797;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Spettatore;3331;U;2;219;611;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Strass;0101;U;2;215;729;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Svolta;3404;U;2;187;634;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Cinguettio;0835;U;1;124;418;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mamas;0101;U;1;157;533;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Mity;3374;U;1;131;444;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sinuosita;0101;U;1;279;945;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Soana;0101;U;1;211;714;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sognatrice;3360;U;1;203;688;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Sportivo;2226;U;1;263;891;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Stafilo;3261;U;1;195;662;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Capispalla;Supporre;2328;U;1;250;849;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Genialita;3350;M;2;197;668;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Genialita;3350;L;2;197;668;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Madelin;0101;S;1;187;634;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Madelin;0101;M;1;187;634;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Madelin;0101;L;1;187;634;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Met;0101;S;1;183;620;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Met;0101;M;1;183;620;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Met;0101;L;1;183;620;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mirziana;1736;M;1;179;607;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mirziana;1736;L;1;179;607;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mirziana;1736;XL;1;179;607;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gessica;2417;S;1;231;782;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gessica;2417;M;1;231;782;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mancante;3390;M;1;175;594;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mancante;3390;L;1;175;594;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mascal;2246;M;1;175;594;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mascal;2246;L;1;175;594;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mimesia;0101;S;1;191;647;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mimesia;0101;L;1;191;647;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gradualita;1037;S;1;163;553;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Munia;0101;M;1;187;634;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gael;4626;42;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gael;4626;44;1;195;662;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gael;4626;46;3;195;662;3;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gervaso;4614;42;1;191;647;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gervaso;4614;44;1;191;647;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gervaso;4614;46;1;191;647;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Ghiglia;0101;42;1;247;836;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mirziana;1736;U;6;179;607;0;6;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Madelin;0101;U;5;187;634;0;5;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mascal;2246;U;4;175;594;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gessica;2417;U;3;231;782;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gradualita;1037;U;3;163;553;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Met;0101;U;3;183;620;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Munia;0101;U;2;187;634;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Gael;4626;U;1;195;662;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Genialita;3350;U;1;197;668;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mancante;3390;U;1;175;594;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Abiti/Cerimonia;Mimesia;0101;U;1;191;647;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Festone;0101;M;2;131;444;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Festone;0101;L;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Festone;0101;XL;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Frazione;3404;S;2;131;444;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Frazione;3404;M;2;131;444;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Morolo;0101;M;2;96;324;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Morolo;0101;L;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Morolo;0101;XL;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fabula;0101;S;2;136;459;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fabula;0101;XL;1;136;459;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Oriola;0921;S;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Oriola;0921;M;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Oriola;0921;L;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Minia;1117;M;1;88;296;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Orpelli;0813;S;1;151;512;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Occulto C;0101;42;1;100;337;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Occulto C;0101;44;2;100;337;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Occulto C;0101;46;2;100;337;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Occulto C;0101;48;1;100;337;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ornago;2422;42;2;84;283;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ornago;2422;44;2;84;283;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ornago;2422;46;2;84;283;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Osten E;0101;44;3;104;350;3;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Osten E;0101;46;2;104;350;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Osten E;0101;48;1;104;350;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ottile;3360;42;2;116;391;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ottile;3360;44;1;116;391;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ottile;3360;46;1;116;391;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Faustin;0101;42;1;127;431;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Faustin;0101;44;1;127;431;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Faustin;0101;46;1;127;431;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fondazione;0101;42;1;199;675;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fondazione;0101;44;1;199;675;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fondazione;0101;46;1;199;675;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Opaglio;0927;42;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Opaglio;0927;44;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Opaglio;0927;46;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Orlato A;0929;42;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Orlato A;0929;44;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Orlato A;0929;46;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ortiga;3261;42;1;112;378;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ortiga;3261;44;1;112;378;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ortiga;3261;46;1;112;378;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fiorini;3285;42;1;100;337;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fiorini;3285;48;1;100;337;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ortesi;0101;44;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ortesi;0101;48;1;131;444;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Faggi;3331;42;1;112;378;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Florina;0101;44;1;96;324;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Franchezza;0863;46;1;136;459;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fumaiolo;3417;46;1;158;536;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Odrisi;3274;42;1;104;350;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Onesta;2710;46;1;98;331;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ottana;3417;44;1;100;337;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Olap;2259;U;9;98;331;0;9;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Olla;1073;U;6;96;324;2;4;33,3
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Festone;0101;U;5;131;444;0;5;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ornago;2422;U;5;84;283;0;5;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Minuccio A;0846;U;4;78;263;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fenditura;3370;U;3;140;472;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Florina;0101;U;3;96;324;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Franchezza;0863;U;3;136;459;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Frascati;0101;U;3;127;431;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fumaiolo;3417;U;3;158;536;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Marsan;0101;U;3;118;398;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Minia;1117;U;3;88;296;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Modine B;0101;U;3;100;337;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Onesta;2710;U;3;98;331;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Oneta;0101;U;3;124;418;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ottana;3417;U;3;100;337;0;3;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fabula;0101;U;2;136;459;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Faggi;3331;U;2;112;378;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fiorini;3285;U;2;100;337;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Occulto C;0101;U;2;100;337;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Odrisi;3274;U;2;104;350;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Orpelli;0813;U;2;151;512;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ortesi;0101;U;2;131;444;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Osten E;0101;U;2;104;350;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Fondazione;0101;U;1;199;675;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Frazione;3404;U;1;131;444;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Morolo;0101;U;1;96;324;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Oriola;0921;U;1;96;324;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ortiga;3261;U;1;112;378;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Pantaloni/Gonne;Ottile;3360;U;1;116;391;0;1;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Dominanza;2248;U;8;60;202;3;5;37,5
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Nminipull;1936;U;8;40;135;0;8;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Marcatore;2435;U;7;36;121;1;6;14,3
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Uboldo;0101;U;7;46;154;5;2;71,4
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Raffael;3368;U;6;52;176;4;2;66,7
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Uncinetto;0964;U;6;56;189;4;2;66,7
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Renno;0814;U;5;38;128;4;1;80
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Dintorni A;0101;U;4;30;100;4;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Iago;0101;U;4;183;620;3;1;75
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Ricci;0101;U;4;48;161;2;2;50
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Dancing;0101/0002;U;2;56;189;2;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Indaco;2248;U;2;179;607;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Istorie;0949;U;2;219;742;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Raffica;0201;U;2;24;80;1;1;50
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Rusco;3372;U;2;52;176;1;1;50
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Accessori/Taglia Unica;Urial;0952;U;2;60;202;0;2;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Calzature;Ulisside;0101;37;1;193;655;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Calzature;Ulisside;0101;38;1;193;655;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Calzature;Ulisside;0101;39;1;193;655;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Calzature;Ulisside;0101;40;1;193;655;1;0;100
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Calzature;Ulisside;0101;U;4;193;655;0;4;0
+Novosibirsk Boutique (ул. Гоголя, 4) · Novosibirsk;Calzature;Umbertino;0101;U;4;147;499;0;4;0

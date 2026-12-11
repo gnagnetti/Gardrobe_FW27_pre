@@ -190,6 +190,9 @@ export const PM_COPY = {
       sold: 'Venduto',
       soldFullPrice: 'Venduto Prezzo Pieno (opz.)',
       stock: 'Giacenza',
+      retailPrice: 'Prezzo Sell-Out / Retail',
+      costPrice: 'Costo Sell-In',
+      store: 'Negozio / Punto Vendita',
     },
     mapperFullPriceHint:
       'Se "Venduto Prezzo Pieno" non viene mappato, il sistema utilizza automaticamente la colonna "Venduto".',
@@ -670,6 +673,9 @@ export const PM_COPY = {
       sold: 'Sold',
       soldFullPrice: 'Full-Price Sold (opt.)',
       stock: 'Stock on Hand',
+      retailPrice: 'Sell-Out / Retail Price',
+      costPrice: 'Sell-In Cost',
+      store: 'Store / Boutique',
     },
     mapperFullPriceHint:
       'If "Full-Price Sold" is unmapped, the analyzer automatically uses the "Sold" column.',
@@ -1149,6 +1155,9 @@ export const PM_COPY = {
       sold: 'Продано',
       soldFullPrice: 'По полной цене (опц.)',
       stock: 'Остаток',
+      retailPrice: 'Розничная цена (Sell-Out)',
+      costPrice: 'Себестоимость (Sell-In)',
+      store: 'Магазин / Бутик',
     },
     mapperFullPriceHint:
       'Если колонка «По полной цене» не выбрана, система автоматически использует «Продано».',

@@ -3511,15 +3511,37 @@ for (const entry of MACRO_ANALISI_CATALOG) {
 export function normalizeMacroAnalisiValue(raw: string): string {
   const u = raw.trim().toUpperCase().replace(/\s+/g, " ");
   if (!u || u === "—" || u === "-") return "";
-  if (u === "TOP" || u === "TOPS") return "TOP";
-  if (u === "BOTTOM" || u === "BOTTOMS") return "BOTTOM";
-  if (u === "ABITI/TUTE" || u === "ABITI" || u === "TUTE" || u === "DRESSES") {
+  if (u === "TOP" || u === "TOPS" || u === "MAGLIERIA") return "TOP";
+  if (
+    u === "BOTTOM" ||
+    u === "BOTTOMS" ||
+    u === "PANTALONI/GONNE" ||
+    u === "PANTALONI" ||
+    u === "GONNE"
+  ) {
+    return "BOTTOM";
+  }
+  if (
+    u === "ABITI/TUTE" ||
+    u === "ABITI/CERIMONIA" ||
+    u === "ABITI" ||
+    u === "CERIMONIA" ||
+    u === "TUTE" ||
+    u === "DRESSES"
+  ) {
     return "ABITI/TUTE";
   }
   if (u === "OUTERWEAR" || u === "CAPISPALLA" || u === "COATS") {
     return "OUTERWEAR";
   }
-  if (u === "ACCESSORI" || u === "ACCESSORIES") return "ACCESSORI";
+  if (
+    u === "ACCESSORI" ||
+    u === "ACCESSORI/TAGLIA UNICA" ||
+    u === "TAGLIA UNICA" ||
+    u === "ACCESSORIES"
+  ) {
+    return "ACCESSORI";
+  }
   if (u === "CALZATURE" || u === "FOOTWEAR" || u === "SHOES") {
     return "CALZATURE";
   }
@@ -3693,3 +3715,257 @@ export function resolveMacroAnalisi(params: {
     catalogMatched: false,
   };
 }
+
+const LUISA_COLOR_CODE_EXACT: Readonly<Record<string, string>> = {
+  "0001": "Nickel",
+  "0002": "Oro",
+  "0018": "Oro Satinato",
+  "0049": "Oro Bronzato",
+  "0064": "Pasta Tartarugata",
+  "0101": "Nero",
+  "0113": "Oro Vecchio",
+  "0201": "Bianco",
+  "0202": "Panna",
+  "0212": "Champagne",
+  "0242": "Panna",
+  "0255": "Margarina",
+  "0291": "Platino",
+  "0310": "Rosa",
+  "0319": "Rosa",
+  "0334": "Rosa",
+  "0336": "Cipria",
+  "0380": "Rosa",
+  "0390": "Rosa",
+  "0513": "Verde",
+  "0514": "Verde",
+  "0532": "Verde",
+  "0608": "Celeste",
+  "0609": "Celeste",
+  "0610": "Celeste",
+  "0682": "Celeste Polvere",
+  "0686": "Celeste",
+  "0812": "Grigio Melange",
+  "0813": "Grigio Melange",
+  "0821": "Grigio Melange",
+  "0823": "Grigio Melange",
+  "0852": "Grigio Melange",
+  "0855": "Grigio Melange",
+  "0897": "Grigio Melange",
+  "0911": "Marrone",
+  "0920": "Cioccolato",
+  "0923": "Cioccolato",
+  "0927": "Marrone",
+  "0930": "Bronzo",
+  "0942": "Marrone",
+  "0944": "Marrone",
+  "0947": "Cacao",
+  "0949": "Cioccolato",
+  "0951": "Gianduia",
+  "0952": "Tabacco",
+  "0958": "Marrone",
+  "0964": "Caffè",
+  "0968": "Marrone",
+  "0970": "Marrone",
+  "0971": "Fondente",
+  "0978": "Marrone",
+  "0981": "Marrone",
+  "0982": "Marrone",
+  "0986": "Cioccolato",
+  "0987": "Marrone",
+  "0990": "Marrone",
+  "0993": "Marrone",
+  "0994": "Marrone",
+  "0997": "Marrone",
+  "1084": "Grigio",
+  "1101": "Beige",
+  "1109": "Beige",
+  "1110": "Beige",
+  "1117": "Marmotta",
+  "1118": "Beige",
+  "1122": "Tortora",
+  "1124": "Beige",
+  "1140": "Beige",
+  "1155": "Beige",
+  "1180": "Cappuccino",
+  "1190": "Beige",
+  "1202": "Blu Medio",
+  "1203": "Blu",
+  "1205": "Blu",
+  "1206": "Blu",
+  "1218": "Blu",
+  "1227": "Blu",
+  "1228": "Blu Chiaro",
+  "1233": "Blu",
+  "1236": "Blu",
+  "1244": "Blu",
+  "1245": "Blu Inchiostro",
+  "1248": "Blu Navy",
+  "1253": "Blu",
+  "1254": "Blu",
+  "1270": "Blu",
+  "1275": "Blu Notte",
+  "1277": "Blu",
+  "1281": "Blu",
+  "1286": "Blu Denim",
+  "1288": "Blu",
+  "1291": "Blu",
+  "1292": "Blu",
+  "1293": "Blu Dark",
+  "1297": "Blu Medio",
+  "1412": "Avio",
+  "1420": "Avio",
+  "1515": "Arancio",
+  "1530": "Caramello",
+  "1672": "Rosso",
+  "1735": "Muschio",
+  "1750": "Verde Militare",
+  "1753": "Verde Oliva",
+  "1782": "Verde Militare",
+  "1794": "Verde Oliva",
+  "1928": "Senape",
+  "1948": "Senape",
+  "2208": "Tabacco",
+  "2218": "Caramello",
+  "2221": "Tabacco",
+  "2226": "Cuoio",
+  "2232": "Tabacco",
+  "2233": "Tabacco",
+  "2235": "Tabacco",
+  "2250": "Tabacco",
+  "2267": "Caffè",
+  "2274": "Cacao",
+  "2310": "Cammello",
+  "2317": "Cammello",
+  "2321": "Cammello",
+  "2370": "Cammello",
+  "2419": "Susina",
+  "2421": "Prugna",
+  "2430": "Bordeaux",
+  "2435": "Bordeaux",
+  "2442": "Bordeaux",
+  "2702": "Fango",
+  "2706": "Fango",
+  "2707": "Fango",
+  "2719": "Fango",
+  "2726": "Fango",
+  "2733": "Fango",
+  "2736": "Stone",
+  "3367": "Var Galles Neropanna",
+  "3581": "Var Beige Oro",
+  "3590": "Var Bordeaux Noce",
+  "3602": "Var Blu Grigio",
+  "3603": "Var Celeste Verde",
+  "3604": "Var Giallo Pesca",
+  "3605": "Var Verde Oliva",
+  "3617": "Var Marrone",
+  "3629": "Var Marrone Nero",
+  "3655": "Var Beige Marrone",
+  "3665": "Var Toni Beige",
+  "3704": "Var Blu Panna",
+  "3717": "Var Nero Panna",
+  "3724": "Var Nero Panna",
+  "3728": "Var Ruggine",
+  "3731": "Var Grigio",
+  "3735": "Var Bianco Marrone",
+  "3739": "Tortuga",
+  "3743": "Var Grigio Scuro",
+  "3756": "Var Celeste Cammello",
+  "3791": "Marrone Celeste",
+  "3796": "Marrone",
+  "3893": "Geometrico",
+  "4764": "Var Bordeaux Panna",
+  "4770": "Var Toni Rosa",
+  "4789": "Var Marrone Arancio",
+  "4796": "Var Fondo Nero",
+  "4797": "Var Fondo Blu",
+  "4800": "Var Fondo Nero",
+  "4805": "Var Fondo Marrone",
+  "4808": "Var Fondo Celeste",
+  "4819": "Var Toni Celeste",
+};
+
+const LUISA_COLOR_PREFIX_FAMILIES: Readonly<Record<string, string>> = {
+  "00": "Oro",
+  "02": "Panna",
+  "03": "Rosa",
+  "05": "Verde",
+  "06": "Celeste",
+  "08": "Grigio Melange",
+  "09": "Marrone",
+  "10": "Grigio",
+  "11": "Beige",
+  "12": "Blu",
+  "14": "Avio",
+  "15": "Arancio",
+  "16": "Rosso",
+  "17": "Verde",
+  "19": "Senape",
+  "22": "Tabacco",
+  "23": "Cammello",
+  "24": "Bordeaux",
+  "27": "Fango",
+  "33": "Fantasia",
+  "35": "Fantasia",
+  "36": "Fantasia",
+  "37": "Fantasia",
+  "38": "Geometrico",
+  "47": "Fantasia",
+  "48": "Fantasia",
+};
+
+function resolveSingleFourDigitColorCode(
+  rawToken: string,
+  dynamicCodeMap?: Map<string, string>,
+): string | null {
+  const digits = rawToken.replace(/\D/g, "");
+  if (!digits) return null;
+  const padded = digits.length <= 4 ? digits.padStart(4, "0") : digits.slice(0, 4);
+  const noZero = digits.replace(/^0+/, "");
+  if (dynamicCodeMap) {
+    const dyn =
+      dynamicCodeMap.get(padded) ??
+      dynamicCodeMap.get(digits) ??
+      (noZero ? dynamicCodeMap.get(noZero) : undefined);
+    if (dyn) return dyn;
+  }
+  if (LUISA_COLOR_CODE_EXACT[padded]) {
+    return LUISA_COLOR_CODE_EXACT[padded];
+  }
+  const prefix = padded.slice(0, 2);
+  if (LUISA_COLOR_PREFIX_FAMILIES[prefix]) {
+    return LUISA_COLOR_PREFIX_FAMILIES[prefix];
+  }
+  return null;
+}
+
+export function resolveLuisaColorCode(
+  rawColor: string,
+  dynamicCodeMap?: Map<string, string>,
+): string {
+  const trimmed = rawColor.trim();
+  if (!trimmed) return trimmed;
+  // Already contains descriptive words (not strictly numeric / slash-separated codes)
+  if (!/^\d{1,12}(?:\s*[/\s_-]+\s*\d{1,12})*$/.test(trimmed)) {
+    return trimmed;
+  }
+  const fullDigits = trimmed.replace(/\D/g, "").replace(/^0+/, "");
+  if (dynamicCodeMap) {
+    const directDyn =
+      dynamicCodeMap.get(trimmed) ??
+      (fullDigits ? dynamicCodeMap.get(fullDigits) : undefined);
+    if (directDyn) return directDyn;
+  }
+  const parts = trimmed.split(/[/\s_-]+/).filter(Boolean);
+  const resolvedParts: string[] = [];
+  for (const part of parts) {
+    const label = resolveSingleFourDigitColorCode(part, dynamicCodeMap);
+    if (label && !resolvedParts.includes(label)) {
+      resolvedParts.push(label);
+    }
+  }
+  if (resolvedParts.length > 0) {
+    return resolvedParts.join(" ");
+  }
+  return trimmed;
+}
+

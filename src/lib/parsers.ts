@@ -4688,18 +4688,46 @@ export async function parseOrderXlsBatch(
   };
 }
 
-function guessSellOutColumn(headers: string[], candidates: string[]): string {
-  const lowered = headers.map((h) => normalizeHeaderLabel(h));
+function normalizeSellOutHeaderToken(h: string): string {
+  return h
+    .replace(/^\uFEFF/, '')
+    .replace(/[_\-./]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function guessSellOutColumn(
+  headers: string[],
+  candidates: string[],
+  options?: {
+    excludePattern?: RegExp;
+    usedHeaders?: Set<string>;
+  },
+): string {
+  const lowered = headers.map((h) => normalizeSellOutHeaderToken(h));
+  const isAllowed = (idx: number): boolean => {
+    const orig = headers[idx];
+    if (options?.usedHeaders?.has(orig)) return false;
+    if (options?.excludePattern && options.excludePattern.test(lowered[idx])) {
+      return false;
+    }
+    return true;
+  };
+  const pick = (idx: number): string => {
+    const orig = headers[idx];
+    options?.usedHeaders?.add(orig);
+    return orig;
+  };
   for (const c of candidates) {
-    const idx = lowered.indexOf(c.toLowerCase());
-    if (idx >= 0) return headers[idx];
+    const target = normalizeSellOutHeaderToken(c);
+    const idx = lowered.findIndex((h, i) => isAllowed(i) && h === target);
+    if (idx >= 0) return pick(idx);
   }
   for (const c of candidates) {
-    const target = c.toLowerCase();
-    const idx = lowered.findIndex(
-      (h) => h.includes(target),
-    );
-    if (idx >= 0) return headers[idx];
+    const target = normalizeSellOutHeaderToken(c);
+    const idx = lowered.findIndex((h, i) => isAllowed(i) && h.includes(target));
+    if (idx >= 0) return pick(idx);
   }
   return '';
 }
@@ -4754,108 +4782,165 @@ export async function parseSellOutSpreadsheet(
     }
   }
 
+  const usedHeaders = new Set<string>();
+  const nonUnitExclude =
+    /\b(?:pct|percent\w*|rate|tasso|incidenza|prezzo|price|costo|cost|valore|value|importo|eur|usd|gbp|rub|chf|cad|aud|jpy)\b|[%€$£₽]/i;
+  const nonPriceExclude =
+    /\b(?:pct|percent\w*|rate|tasso|incidenza|pezzi|pz|qty|units|quantit\w*|venduti|venduto|ordinati|ordinato|giacenza|stock)\b|%/i;
+
   const mapping: SellOutColumnMap = {
-    category: guessSellOutColumn(headers, [
-      'categoria',
-      'category',
-      'macro analisi',
-      'macro',
-      'reparto',
-      'linea',
-      'specifica',
-      'sottogruppo',
-    ]),
-    modelFit: guessSellOutColumn(headers, [
-      'modello',
-      'model',
-      'style name',
-      'style number',
-      'style #',
-      'style',
-      'codice modello',
-      'articolo',
-      'sku',
-      'vestibilità',
-      'vestibilita',
-      'fit',
-      'drop',
-    ]),
-    color: guessSellOutColumn(headers, ['colore', 'color', 'color code', 'color name', 'variante']),
-    size: guessSellOutColumn(headers, ['taglia', 'size', 'tg']),
-    purchased: guessSellOutColumn(headers, [
-      'acquistato',
-      'comprati',
-      'comprato',
-      'purchased',
-      'bought',
-      'ordinato',
-      'carico',
-      'caricato',
-      'sell in',
-      'sell-in',
-      'sellin',
-      'qty bought',
-      'units',
-      'pezzi acquistati',
-    ]),
-    sold: guessSellOutColumn(headers, [
-      'venduto',
-      'venduti',
-      'sold',
-      'sell out',
-      'sell-out',
-      'sales',
-      'qty sold',
-      'pezzi venduti',
-    ]),
-    soldFullPrice: guessSellOutColumn(headers, [
-      'venduto prezzo pieno',
-      'venduto a prezzo pieno',
-      'venduto pp',
-      'prezzo pieno',
-      'full price sold',
-      'full-price sold',
-      'sold full price',
-      'fp sold',
-      'full price units',
-      'full price',
-    ]),
-    stock: guessSellOutColumn(headers, ['giacenza', 'stock', 'inventory', 'on hand', 'residuo', 'remaining']),
-    retailPrice: guessSellOutColumn(headers, [
-      'prezzo retail',
-      'retail price',
-      'retail',
-      'prezzo vendita',
-      'prezzo pubblico',
-      'listino',
-      'msrp',
-      'rrp',
-      'pvp',
-    ]),
-    costPrice: guessSellOutColumn(headers, [
-      'prezzo acquisto',
-      'costo',
-      'cost',
-      'wholesale',
-      'unit cost',
-    ]),
-    season: guessSellOutColumn(headers, ['stagione', 'season', 'collezione']),
-    saleWeek: guessSellOutColumn(headers, [
-      'settimana esaurimento',
-      'settimana',
-      'week',
-      'weeks',
-      'settimane',
-    ]),
-    store: guessSellOutColumn(headers, [
-      'negozio',
-      'store',
-      'punto vendita',
-      'cluster',
-      'shop',
-      'retailer',
-      'cliente',
-    ]),
+    category: guessSellOutColumn(
+      headers,
+      [
+        'categoria merceologica',
+        'categoria',
+        'category',
+        'macro analisi',
+        'macro',
+        'reparto',
+        'linea',
+        'specifica',
+        'sottogruppo',
+      ],
+      {usedHeaders},
+    ),
+    modelFit: guessSellOutColumn(
+      headers,
+      [
+        'modello',
+        'model',
+        'style name',
+        'style number',
+        'style #',
+        'style',
+        'codice modello',
+        'articolo',
+        'sku',
+        'vestibilità',
+        'vestibilita',
+        'fit',
+        'drop',
+      ],
+      {usedHeaders},
+    ),
+    color: guessSellOutColumn(
+      headers,
+      ['codice colore', 'colore', 'color', 'color code', 'color name', 'variante'],
+      {usedHeaders},
+    ),
+    size: guessSellOutColumn(headers, ['taglia', 'size', 'tg'], {usedHeaders}),
+    purchased: guessSellOutColumn(
+      headers,
+      [
+        'pezzi ordinati sell in',
+        'pezzi ordinati',
+        'pezzi acquistati',
+        'acquistato',
+        'comprati',
+        'comprato',
+        'purchased',
+        'bought',
+        'ordinati',
+        'ordinato',
+        'carico',
+        'caricato',
+        'sell in pz',
+        'sell in',
+        'sellin',
+        'qty bought',
+        'units',
+      ],
+      {excludePattern: nonUnitExclude, usedHeaders},
+    ),
+    sold: guessSellOutColumn(
+      headers,
+      [
+        'pezzi venduti sell out',
+        'pezzi venduti',
+        'venduto',
+        'venduti',
+        'sold',
+        'qty sold',
+        'sell out pz',
+        'sell out',
+        'sales',
+      ],
+      {excludePattern: nonUnitExclude, usedHeaders},
+    ),
+    soldFullPrice: guessSellOutColumn(
+      headers,
+      [
+        'venduto prezzo pieno',
+        'venduto a prezzo pieno',
+        'venduto pp',
+        'pezzi venduti prezzo pieno',
+        'full price sold',
+        'full-price sold',
+        'sold full price',
+        'fp sold',
+        'full price units',
+        'full price',
+      ],
+      {excludePattern: nonUnitExclude, usedHeaders},
+    ),
+    stock: guessSellOutColumn(
+      headers,
+      ['giacenza attuale pz', 'giacenza attuale', 'giacenza', 'stock', 'inventory', 'on hand', 'residuo', 'remaining'],
+      {excludePattern: nonUnitExclude, usedHeaders},
+    ),
+    retailPrice: guessSellOutColumn(
+      headers,
+      [
+        'prezzo sell out eur',
+        'prezzo sell out',
+        'prezzo retail eur',
+        'prezzo retail',
+        'retail price',
+        'retail',
+        'prezzo vendita',
+        'prezzo pubblico',
+        'listino',
+        'msrp',
+        'rrp',
+        'pvp',
+      ],
+      {excludePattern: nonPriceExclude, usedHeaders},
+    ),
+    costPrice: guessSellOutColumn(
+      headers,
+      [
+        'costo sell in eur',
+        'costo sell in',
+        'prezzo acquisto',
+        'costo unitario',
+        'costo',
+        'cost',
+        'wholesale',
+        'unit cost',
+      ],
+      {excludePattern: nonPriceExclude, usedHeaders},
+    ),
+    season: guessSellOutColumn(headers, ['stagione', 'season', 'collezione'], {usedHeaders}),
+    saleWeek: guessSellOutColumn(
+      headers,
+      ['settimana esaurimento', 'settimana', 'week', 'weeks', 'settimane'],
+      {usedHeaders},
+    ),
+    store: guessSellOutColumn(
+      headers,
+      [
+        'nome punto vendita',
+        'punto vendita',
+        'codice negozio',
+        'negozio',
+        'store',
+        'cluster',
+        'shop',
+        'retailer',
+        'cliente',
+      ],
+      {usedHeaders},
+    ),
   };
 
   return {

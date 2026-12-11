@@ -998,7 +998,7 @@ function drawTopModelsTable(
     doc.text(fmtNumIt(m.units, 0), 136, y, {align: 'right'});
     doc.text(fmtEurIt(m.costEur), 158, y, {align: 'right'});
     const stTxt =
-      m.histStPct !== null
+      m.histStPct !== null || m.implicitStPct !== null
         ? `${fmtPctIt(m.histStPct)} / ${fmtPctIt(m.implicitStPct)}`
         : 'N/D';
     doc.text(stTxt, 178, y, {align: 'right'});
@@ -1515,9 +1515,15 @@ export async function renderBlueprintPdfDocument(params: {
 
     let netDU = 0;
     let netDCost = 0;
+    let netDRetail = 0;
+    let hasNetRetail = false;
     for (const act of blueprint.actions) {
       netDU += act.deltaUnits;
       netDCost += act.deltaCostEur;
+      if (act.deltaRetailEur !== null) {
+        netDRetail += act.deltaRetailEur;
+        hasNetRetail = true;
+      }
       doc.setFont(fonts.sans, 'normal');
       doc.setFontSize(6.3);
       const actLines = doc.splitTextToSize(
@@ -1573,6 +1579,12 @@ export async function renderBlueprintPdfDocument(params: {
     doc.text(copy.actionsTotalLabel(blueprint.actions.length), 21, y);
     doc.text(`${netDU >= 0 ? '+' : ''}${fmtNumIt(netDU, 0)}`, 116, y, {align: 'right'});
     doc.text(`${netDCost >= 0 ? '+' : ''}${fmtEurIt(netDCost)}`, 136, y, {align: 'right'});
+    doc.text(
+      hasNetRetail ? `${netDRetail >= 0 ? '+' : ''}${fmtEurIt(netDRetail)}` : 'N/D',
+      156,
+      y,
+      {align: 'right'},
+    );
     y += 6.2;
   }
 
@@ -1819,7 +1831,14 @@ export async function renderBlueprintPdfDocument(params: {
   y = drawSubHeading(doc, fonts, y, copy.p3Title);
 
   for (const sec of blueprint.pillar3SizeCurve.sections) {
-    y = ensureSpace(doc, y, 22, fonts, copy, blueprint, marketLabel, retailerName);
+    y = ensureSpace(doc, y, 25, fonts, copy, blueprint, marketLabel, retailerName);
+    const totalCatSt =
+      sec.histStTotalPct !== undefined
+        ? sec.histStTotalPct
+        : sec.histPurchasedTotal > 0
+          ? (sec.histSoldTotal / sec.histPurchasedTotal) * 100
+          : null;
+
     doc.setFont(fonts.sans, 'bold');
     doc.setFontSize(7.6);
     doc.setTextColor(...NAVY_RGB);
@@ -1837,7 +1856,23 @@ export async function renderBlueprintPdfDocument(params: {
       y,
       {align: 'right'},
     );
-    y += 4.2;
+    y += 3.6;
+
+    if (sec.histPurchasedTotal > 0 || sec.histSoldTotal > 0) {
+      doc.setFont(fonts.sans, 'bold');
+      doc.setFontSize(6.4);
+      doc.setTextColor(...CAMEL_RGB);
+      const catHistSummary =
+        blueprint.lang === 'en'
+          ? `Category Hist. FP: ${fmtNumIt(sec.histPurchasedTotal, 0)} purch. · ${fmtNumIt(sec.histSoldTotal, 0)} sold · ST% PP: ${fmtPctIt(totalCatSt)}`
+          : blueprint.lang === 'ru'
+            ? `История категории PP: ${fmtNumIt(sec.histPurchasedTotal, 0)} закуп. · ${fmtNumIt(sec.histSoldTotal, 0)} прод. · ST% PP: ${fmtPctIt(totalCatSt)}`
+            : `Storico PP categoria: ${fmtNumIt(sec.histPurchasedTotal, 0)} acq. · ${fmtNumIt(sec.histSoldTotal, 0)} vend. · ST% PP: ${fmtPctIt(totalCatSt)}`;
+      doc.text(catHistSummary, 14, y);
+      y += 3.8;
+    } else {
+      y += 0.6;
+    }
 
     const sc = copy.p3SizeCols;
     doc.setFillColor(...NAVY_RGB);
@@ -1846,13 +1881,13 @@ export async function renderBlueprintPdfDocument(params: {
     doc.setFontSize(6.1);
     doc.setTextColor(251, 249, 245);
     doc.text(sc[0], 15.5, y);
-    doc.text(sc[1], 56, y, {align: 'right'});
-    doc.text(sc[2], 74, y, {align: 'right'});
-    doc.text(sc[3], 92, y, {align: 'right'});
-    doc.text(sc[4], 112, y, {align: 'right'});
-    doc.text(sc[5], 132, y, {align: 'right'});
-    doc.text(sc[6], 152, y, {align: 'right'});
-    doc.text(sc[7], 174, y, {align: 'right'});
+    doc.text(sc[1], 66, y, {align: 'right'});
+    doc.text(sc[2], 83, y, {align: 'right'});
+    doc.text(sc[3], 100, y, {align: 'right'});
+    doc.text(sc[4], 119, y, {align: 'right'});
+    doc.text(sc[5], 137, y, {align: 'right'});
+    doc.text(sc[6], 156, y, {align: 'right'});
+    doc.text(sc[7], 176, y, {align: 'right'});
     doc.text(sc[8], 194.5, y, {align: 'right'});
     y += 4.3;
 
@@ -1868,20 +1903,30 @@ export async function renderBlueprintPdfDocument(params: {
       doc.text(`${sr.size}${sr.isStockout ? ' *' : ''}`, 15.5, y);
       doc.setFont(fonts.sans, 'normal');
       doc.setTextColor(...ESPRESSO_RGB);
-      doc.text(fmtNumIt(sr.histPurchased, 0), 56, y, {align: 'right'});
-      doc.text(fmtNumIt(sr.histSold, 0), 74, y, {align: 'right'});
-      doc.text(fmtPctIt(sr.histStPct), 92, y, {align: 'right'});
-      doc.text(fmtPctIt(sr.targetCurvePct), 112, y, {align: 'right'});
-      doc.text(fmtNumIt(sr.orderUnits, 0), 132, y, {align: 'right'});
-      doc.text(fmtPctIt(sr.orderPct), 152, y, {align: 'right'});
       doc.text(
-        sr.deltaPp !== null ? `${sr.deltaPp >= 0 ? '+' : ''}${fmtNumIt(sr.deltaPp, 1)} pp` : 'N/D',
-        174,
+        sr.histPurchasedKnown === false ? 'N/D' : fmtNumIt(sr.histPurchased, 0),
+        66,
+        y,
+        {align: 'right'},
+      );
+      doc.text(fmtNumIt(sr.histSold, 0), 83, y, {align: 'right'});
+      doc.text(fmtPctIt(sr.histStPct), 100, y, {align: 'right'});
+      doc.text(
+        sr.targetCurvePct !== null ? fmtPctIt(sr.targetCurvePct) : '—',
+        119,
+        y,
+        {align: 'right'},
+      );
+      doc.text(fmtNumIt(sr.orderUnits, 0), 137, y, {align: 'right'});
+      doc.text(fmtPctIt(sr.orderPct), 156, y, {align: 'right'});
+      doc.text(
+        sr.deltaPp !== null ? `${sr.deltaPp >= 0 ? '+' : ''}${fmtNumIt(sr.deltaPp, 1)} pp` : '—',
+        176,
         y,
         {align: 'right'},
       );
       doc.text(
-        sr.relativeIndex !== null ? fmtNumIt(sr.relativeIndex, 2) : 'N/D',
+        sr.relativeIndex !== null ? fmtNumIt(sr.relativeIndex, 2) : '—',
         194.5,
         y,
         {align: 'right'},
@@ -1895,12 +1940,39 @@ export async function renderBlueprintPdfDocument(params: {
     doc.rect(14, y - 2.8, 182, 4.2, 'F');
     doc.setFont(fonts.sans, 'bold');
     doc.setTextColor(...NAVY_RGB);
-    doc.text(`${copy.totalRow} ${sec.sectionTitle}`, 15.5, y);
-    doc.text(fmtNumIt(sec.histPurchasedTotal, 0), 56, y, {align: 'right'});
-    doc.text(fmtNumIt(sec.histSoldTotal, 0), 74, y, {align: 'right'});
-    doc.text(fmtNumIt(sec.orderUnits, 0), 132, y, {align: 'right'});
-    doc.text('100,0%', 152, y, {align: 'right'});
-    y += 5.4;
+    doc.text(`${copy.totalRow} ${sec.sectionTitle}`.slice(0, 28), 15.5, y);
+    doc.text(fmtNumIt(sec.histPurchasedTotal, 0), 66, y, {align: 'right'});
+    doc.text(fmtNumIt(sec.histSoldTotal, 0), 83, y, {align: 'right'});
+    doc.text(fmtPctIt(totalCatSt), 100, y, {align: 'right'});
+    const hasTargetCurve = sec.rows.some((r) => r.targetCurvePct !== null);
+    doc.text(hasTargetCurve ? '100,0%' : '—', 119, y, {align: 'right'});
+    doc.text(fmtNumIt(sec.orderUnits, 0), 137, y, {align: 'right'});
+    doc.text(
+      sec.orderUnits > 0 && sec.hasExplicitOrderSizes ? '100,0%' : '—',
+      156,
+      y,
+      {align: 'right'},
+    );
+    doc.text(
+      hasTargetCurve && sec.orderUnits > 0 && sec.hasExplicitOrderSizes ? '0,0 pp' : '—',
+      176,
+      y,
+      {align: 'right'},
+    );
+    doc.text('—', 194.5, y, {align: 'right'});
+    y += 4.2;
+
+    if (sec.unsizedStockNote) {
+      doc.setFont(fonts.sans, 'normal');
+      doc.setFontSize(5.7);
+      doc.setTextColor(...MUTED_RGB);
+      const noteLines = doc.splitTextToSize(sec.unsizedStockNote, 180) as string[];
+      y = ensureSpace(doc, y, noteLines.length * 3.1 + 1.5, fonts, copy, blueprint, marketLabel, retailerName);
+      doc.text(noteLines, 14, y);
+      y += noteLines.length * 3.1 + 1.8;
+    } else {
+      y += 1.4;
+    }
   }
 
   // Stockouts Summary
@@ -2037,6 +2109,8 @@ export async function renderBlueprintPdfDocument(params: {
   doc.text(copy.totalRow, 15.5, y);
   doc.text(fmtNumIt(p4SumPurch, 0), 90, y, {align: 'right'});
   doc.text(fmtNumIt(p4SumSold, 0), 106, y, {align: 'right'});
+  const p4SumStPct = p4SumPurch > 0 ? (p4SumSold / p4SumPurch) * 100 : null;
+  doc.text(fmtPctIt(p4SumStPct), 122, y, {align: 'right'});
   doc.text(fmtNumIt(p4SumU, 0), 162, y, {align: 'right'});
   doc.text(fmtEurIt(p4SumCost, true), 181, y, {align: 'right'});
   y += 5.4;
@@ -2142,7 +2216,9 @@ export async function renderBlueprintPdfDocument(params: {
       y += 4.2;
       doc.setFont(fonts.sans, 'normal');
       doc.setFontSize(6.3);
+      let threshSoldSum = 0;
       for (const th of p5.thresholds) {
+        threshSoldSum += th.histSoldUnits;
         y = ensureSpace(doc, y, 4.2, fonts, copy, blueprint, marketLabel, retailerName);
         doc.setTextColor(...ESPRESSO_RGB);
         doc.text(th.category, 15.5, y);
@@ -2151,7 +2227,14 @@ export async function renderBlueprintPdfDocument(params: {
         doc.text(fmtNumIt(th.histSoldUnits, 0), 194.5, y, {align: 'right'});
         y += 4.0;
       }
-      y += 2;
+      y = ensureSpace(doc, y, 4.8, fonts, copy, blueprint, marketLabel, retailerName);
+      doc.setFillColor(...TOTAL_ROW_RGB);
+      doc.rect(14, y - 2.8, 182, 4.2, 'F');
+      doc.setFont(fonts.sans, 'bold');
+      doc.setTextColor(...NAVY_RGB);
+      doc.text(copy.totalRow, 15.5, y);
+      doc.text(fmtNumIt(threshSoldSum, 0), 194.5, y, {align: 'right'});
+      y += 5.0;
     }
 
     const tc = copy.p5TierCols;
@@ -2173,10 +2256,12 @@ export async function renderBlueprintPdfDocument(params: {
 
     let tSumU = 0;
     let tSumC = 0;
+    let tSumHistShare = 0;
     doc.setFontSize(6.3);
     p5.tiers.forEach((tr, idx) => {
       tSumU += tr.orderUnits;
       tSumC += tr.orderCost;
+      tSumHistShare += tr.histSharePct ?? 0;
       y = ensureSpace(doc, y, 4.2, fonts, copy, blueprint, marketLabel, retailerName);
       if (idx % 2 === 1) {
         doc.setFillColor(...CREAM_BG_RGB);
@@ -2207,8 +2292,12 @@ export async function renderBlueprintPdfDocument(params: {
     doc.setFont(fonts.sans, 'bold');
     doc.setTextColor(...NAVY_RGB);
     doc.text(copy.totalRow, 15.5, y);
+    doc.text(tSumHistShare > 0 ? '100,0%' : 'N/D', 66, y, {align: 'right'});
+    doc.text(fmtPctIt(p5.totalHistStPct ?? null), 88, y, {align: 'right'});
     doc.text(fmtNumIt(tSumU, 0), 110, y, {align: 'right'});
+    doc.text(tSumU > 0 ? '100,0%' : '—', 132, y, {align: 'right'});
     doc.text(fmtEurIt(tSumC, true), 158, y, {align: 'right'});
+    doc.text('0,0 pp', 178, y, {align: 'right'});
     y += 5.0;
   }
 

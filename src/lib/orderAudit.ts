@@ -194,6 +194,146 @@ function parseRawRowsToBenchmark(
     (req) => !headerLookup.has(req),
   );
   if (missingCols.length > 0) {
+    const isSkuSellOutCsv =
+      headerLookup.has('categoria_merceologica') &&
+      headerLookup.has('taglia') &&
+      (headerLookup.has('pezzi_ordinati_sell_in') || headerLookup.has('sell_in_pz')) &&
+      (headerLookup.has('pezzi_venduti_sell_out') || headerLookup.has('venduto_01_12_pz'));
+
+    if (isSkuSellOutCsv) {
+      const readAny = (rec: Record<string, unknown>, ...keys: string[]): unknown => {
+        for (const k of keys) {
+          const orig = headerLookup.get(k);
+          if (orig) return rec[orig];
+        }
+        return undefined;
+      };
+      type Bucket = {
+        codiceNegozio: string;
+        nomePuntoVendita: string;
+        categoriaMerceologica: BenchmarkCategory;
+        scalaTaglie: BenchmarkScale;
+        taglia: string;
+        sellInPz: number;
+        vendutoPz: number;
+        giacenzaPz: number;
+      };
+      const buckets = new Map<string, Bucket>();
+      const catTotals = new Map<
+        string,
+        {sellIn: number; sold: number; demand: number}
+      >();
+
+      for (const rec of rawRecords) {
+        const taglia = cleanStr(readAny(rec, 'taglia')).toUpperCase();
+        if (!taglia) continue;
+        const rawCat = cleanStr(readAny(rec, 'categoria_merceologica'));
+        const cat = rawCat ? normalizeBenchmarkCategory(rawCat) : 'Maglieria';
+        // On apparel/footwear categories, Taglia = U represents unsized leftover stock, not a real size
+        if (
+          (taglia === 'U' || taglia === 'TU' || taglia === 'OS') &&
+          cat !== 'Accessori/Taglia Unica'
+        ) {
+          continue;
+        }
+        const nomePv =
+          cleanStr(readAny(rec, 'nome_punto_vendita', 'punto_vendita', 'negozio')) ||
+          'Boutique';
+        const codNeg =
+          cleanStr(readAny(rec, 'codice_negozio')) ||
+          nomePv.split(/[·(]/)[0].trim().slice(0, 24) ||
+          'STORE';
+        const rawScale = cleanStr(readAny(rec, 'scala_taglie'));
+        const scala: BenchmarkScale =
+          cat === 'Calzature'
+            ? 'Calzature (35-41)'
+            : cat === 'Accessori/Taglia Unica'
+              ? 'Taglia Unica (U)'
+              : normalizeScaleName(rawScale, taglia);
+
+        const sellIn =
+          parseDecimalIt(readAny(rec, 'pezzi_ordinati_sell_in', 'sell_in_pz')) ?? 0;
+        const sold =
+          parseDecimalIt(readAny(rec, 'pezzi_venduti_sell_out', 'venduto_01_12_pz')) ?? 0;
+        const stock =
+          parseDecimalIt(readAny(rec, 'giacenza_attuale_pz')) ?? Math.max(0, sellIn - sold);
+
+        const bKey = `${codNeg}||${cat}||${scala}||${taglia}`;
+        const prev = buckets.get(bKey) ?? {
+          codiceNegozio: codNeg,
+          nomePuntoVendita: nomePv,
+          categoriaMerceologica: cat,
+          scalaTaglie: scala,
+          taglia,
+          sellInPz: 0,
+          vendutoPz: 0,
+          giacenzaPz: 0,
+        };
+        prev.sellInPz += Math.max(0, sellIn);
+        prev.vendutoPz += Math.max(0, sold);
+        prev.giacenzaPz += Math.max(0, stock);
+        buckets.set(bKey, prev);
+      }
+
+      for (const b of buckets.values()) {
+        const gKey = `${b.codiceNegozio}||${b.categoriaMerceologica}||${b.scalaTaglie}`;
+        const demand =
+          b.giacenzaPz <= 0 && b.vendutoPz > 0 ? b.vendutoPz * 1.15 : b.vendutoPz;
+        const cPrev = catTotals.get(gKey) ?? {sellIn: 0, sold: 0, demand: 0};
+        cPrev.sellIn += b.sellInPz;
+        cPrev.sold += b.vendutoPz;
+        cPrev.demand += demand;
+        catTotals.set(gKey, cPrev);
+      }
+
+      const outRows: HistoricalCurveRow[] = [];
+      for (const b of buckets.values()) {
+        const gKey = `${b.codiceNegozio}||${b.categoriaMerceologica}||${b.scalaTaglie}`;
+        const tot = catTotals.get(gKey)!;
+        const stPct =
+          b.sellInPz > 0 ? Number(((b.vendutoPz / b.sellInPz) * 100).toFixed(1)) : null;
+        const mediaCatSt =
+          tot.sellIn > 0 ? Number(((tot.sold / tot.sellIn) * 100).toFixed(1)) : 0;
+        const curvaAtt =
+          tot.sellIn > 0 ? Number(((b.sellInPz / tot.sellIn) * 100).toFixed(1)) : 0;
+        const demand =
+          b.giacenzaPz <= 0 && b.vendutoPz > 0 ? b.vendutoPz * 1.15 : b.vendutoPz;
+        const curvaCons =
+          tot.demand > 0
+            ? Number(((demand / tot.demand) * 100).toFixed(1))
+            : curvaAtt;
+        const delta = Number((curvaCons - curvaAtt).toFixed(1));
+        const action =
+          delta >= 2
+            ? `Aumentare (+${delta.toFixed(1).replace('.', ',')}%)`
+            : delta <= -2
+              ? `Tagliare (${delta.toFixed(1).replace('.', ',')}%)`
+              : 'Confermare';
+        outRows.push({
+          codiceNegozio: b.codiceNegozio,
+          nomePuntoVendita: b.nomePuntoVendita,
+          categoriaMerceologica: b.categoriaMerceologica,
+          scalaTaglie: b.scalaTaglie,
+          taglia: b.taglia,
+          sellInPz: b.sellInPz,
+          venduto0112Pz: b.vendutoPz,
+          giacenzaAttualePz: b.giacenzaPz,
+          sellOutPct: stPct,
+          mediaCategoriaSellOutPct: mediaCatSt,
+          curvaAttualePct: curvaAtt,
+          nuovaCurvaConsigliataPct: curvaCons,
+          deltaPct: delta,
+          azioneBuyer: action,
+          ordineSimulatoPz: Math.round((tot.sellIn * curvaCons) / 100),
+        });
+      }
+
+      if (outRows.length === 0) {
+        throw new Error('Nessuna riga valida estratta dal file Sell-Out caricato.');
+      }
+      return outRows;
+    }
+
     throw new Error(
       `Schema file non valido. Colonne obbligatorie mancanti: ${missingCols.join(', ')}`,
     );

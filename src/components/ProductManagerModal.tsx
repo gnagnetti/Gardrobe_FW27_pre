@@ -1385,7 +1385,7 @@ export function ProductManagerModal({
               </div>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-8">
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
               {(
                 [
                   ['category', t.mapperFields.category],
@@ -1396,6 +1396,9 @@ export function ProductManagerModal({
                   ['sold', t.mapperFields.sold],
                   ['soldFullPrice', t.mapperFields.soldFullPrice],
                   ['stock', t.mapperFields.stock],
+                  ['retailPrice', t.mapperFields.retailPrice],
+                  ['costPrice', t.mapperFields.costPrice],
+                  ['store', t.mapperFields.store],
                 ] as const
               ).map(([field, label]) => (
                 <label key={field} className="block text-xs">

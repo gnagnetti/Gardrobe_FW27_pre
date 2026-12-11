@@ -1,4 +1,4 @@
-import {resolveMacroAnalisi} from './macroAnalisiDb';
+import {resolveLuisaColorCode, resolveMacroAnalisi} from './macroAnalisiDb';
 import type {PmLang} from './pmI18n';
 import type {
   OrderReportReconciliation,
@@ -93,6 +93,7 @@ export interface BlueprintCategoryRow {
 export interface BlueprintSizeBucketRow {
   size: string;
   histPurchased: number;
+  histPurchasedKnown?: boolean;
   histSold: number;
   histStPct: number | null;
   isStockout: boolean;
@@ -113,6 +114,8 @@ export interface BlueprintSizeCategorySection {
   orderCost: number;
   histSoldTotal: number;
   histPurchasedTotal: number;
+  histStTotalPct?: number | null;
+  unsizedStockNote?: string | null;
   hasExplicitOrderSizes: boolean;
   fitSummary: {oversize: number; slim: number; regular: number};
   rows: BlueprintSizeBucketRow[];
@@ -313,6 +316,9 @@ export interface PmBlueprintReport {
     inflationAlert: boolean;
     thresholds: BlueprintPriceTierThreshold[];
     tiers: BlueprintPriceTierRow[];
+    totalHistPurchased: number;
+    totalHistSold: number;
+    totalHistStPct: number | null;
     entryLookNote: string;
     topModels: BlueprintTopModelImpact[];
   };
@@ -427,7 +433,7 @@ function classifyBlueprintCategory(params: {
 
   // Outerwear / Jackets (always separated from Tops:Bottoms)
   if (
-    /\b(cappott\w*|coats?|overcoat\w*|piumin\w*|down\s*jacket\w*|giacc\w*|jackets?|blazer\w*|gilet\s*sartorial\w*|gilet\s*imbott\w*|trench\w*|cardigan[\s-]*giacca|caban|parka|spolverin\w*|mantell\w*|cape|shearling|montone|pellicci\w*|bolero)\b/i.test(
+    /\b(capispall\w*|cappott\w*|coats?|overcoat\w*|piumin\w*|down\s*jacket\w*|giacc\w*|jackets?|blazer\w*|gilet\s*sartorial\w*|gilet\s*imbott\w*|trench\w*|cardigan[\s-]*giacca|caban|parka|spolverin\w*|mantell\w*|cape|shearling|montone|pellicci\w*|bolero)\b/i.test(
       combined,
     )
   ) {
@@ -506,22 +512,25 @@ function classifyBlueprintCategory(params: {
 function normalizeBlueprintColor(
   rawColor: string,
   colorOverrides?: Record<string, PmColorClass>,
+  dynamicColorMap?: Map<string, string>,
 ): {
   family: string;
   kind: 'continuativo' | 'moda' | 'metalli';
   mappingRule: string;
 } {
   const cleaned = rawColor.trim();
-  const low = cleaned.toLowerCase().replace(/[_/]+/g, ' ');
-  const override = colorOverrides?.[low] ?? colorOverrides?.[cleaned];
+  const resolved = resolveLuisaColorCode(cleaned, dynamicColorMap);
+  const low = resolved.toLowerCase().replace(/[_/]+/g, ' ');
+  const rawLow = cleaned.toLowerCase().replace(/[_/]+/g, ' ');
+  const override =
+    colorOverrides?.[low] ??
+    colorOverrides?.[rawLow] ??
+    colorOverrides?.[cleaned];
 
   let family = 'Altro / Neutro';
-  let defaultKind: 'continuativo' | 'moda' | 'metalli' = 'moda';
+  let defaultKind: 'continuativo' | 'moda' | 'metalli' = 'continuativo';
 
-  if (/\b(oro|gold|argento|silver|nickel|platino|metall\w*|ottone|tartarug\w*|bronzo\s*met\w*)\b/i.test(low)) {
-    family = 'Metalli / Finiture';
-    defaultKind = 'metalli';
-  } else if (/\b(ner[oi]|black|antracite|charcoal|fumo|ebano|pece|neropanna)\b/i.test(low)) {
+  if (/\b(ner[oi]|black|antracite|charcoal|fumo|ebano|pece|neropanna)\b/i.test(low)) {
     family = 'Nero';
     defaultKind = 'continuativo';
   } else if (/\b(bianc\w*|white|panna|ivory|avorio|ecru|écru|crema|latte|ghiaccio|champagne|margarina)\b/i.test(low)) {
@@ -563,6 +572,9 @@ function normalizeBlueprintColor(
   } else if (/\b(fantasi\w*|stamp\w*|print\w*|multicolor|geometric\w*|animalier|fior\w*|righe|check)\b/i.test(low)) {
     family = 'Fantasie / Stampe';
     defaultKind = 'moda';
+  } else if (/\b(oro|gold|argento|silver|nickel|platino|metall\w*|ottone|tartarug\w*|bronzo)\b/i.test(low)) {
+    family = 'Metalli / Finiture';
+    defaultKind = 'metalli';
   }
 
   const kind: 'continuativo' | 'moda' | 'metalli' =
@@ -577,7 +589,7 @@ function normalizeBlueprintColor(
   return {
     family,
     kind,
-    mappingRule: `${cleaned || 'N/D'} -> ${family}`,
+    mappingRule: `${cleaned || 'N/D'}${resolved !== cleaned ? ` (${resolved})` : ''} -> ${family}`,
   };
 }
 
@@ -730,10 +742,26 @@ export function computePmBlueprintReport(params: {
 
   const tr = BLUEPRINT_TRANSLATIONS[lang] ?? BLUEPRINT_TRANSLATIONS.it;
 
-  // Lookup catalog refs
+  // Lookup catalog refs & color code dictionary
   const refByKey = new Map<string, RefRow>();
   const refByStyle = new Map<string, RefRow>();
   const refByModel = new Map<string, RefRow>();
+  const colorCodeToLabel = new Map<string, string>();
+  const registerColorCodeLabel = (rawCode: string, label: string) => {
+    const cleanLbl = label.trim();
+    if (!rawCode || !cleanLbl || /^\d+$/.test(cleanLbl)) return;
+    const digitsOnly = rawCode.replace(/\D/g, '');
+    if (!digitsOnly) return;
+    const noZero = digitsOnly.replace(/^0+/, '');
+    if (noZero && !colorCodeToLabel.has(noZero)) colorCodeToLabel.set(noZero, cleanLbl);
+    if (digitsOnly.length >= 10) {
+      const prefix4 = digitsOnly.padStart(12, '0').slice(0, 4);
+      if (!colorCodeToLabel.has(prefix4)) colorCodeToLabel.set(prefix4, cleanLbl);
+    } else if (digitsOnly.length <= 4) {
+      const pad4 = digitsOnly.padStart(4, '0');
+      if (!colorCodeToLabel.has(pad4)) colorCodeToLabel.set(pad4, cleanLbl);
+    }
+  };
   for (const ref of refRows) {
     if (ref.key && !refByKey.has(ref.key)) refByKey.set(ref.key, ref);
     if (ref.styleNumber && !refByStyle.has(ref.styleNumber)) {
@@ -741,6 +769,14 @@ export function computePmBlueprintReport(params: {
     }
     const normM = ref.model.trim().toLowerCase().replace(/\s+/g, ' ');
     if (normM && !refByModel.has(normM)) refByModel.set(normM, ref);
+    if (ref.colorCode) {
+      registerColorCodeLabel(ref.rawColorCode || ref.colorCode, ref.colorCode);
+    }
+  }
+  for (const o of orders) {
+    if (o.colorCode && o.colorName) {
+      registerColorCodeLabel(o.colorCode, o.colorName);
+    }
   }
 
   // Deduce context metadata
@@ -863,7 +899,7 @@ export function computePmBlueprintReport(params: {
       isAccessory: ref?.isAccessory,
     });
 
-    const colorNorm = normalizeBlueprintColor(colorName, colorOverrides);
+    const colorNorm = normalizeBlueprintColor(colorName, colorOverrides, colorCodeToLabel);
     const skuKey = `${styleNumber.toLowerCase()}|${colorName.toLowerCase()}`;
     skuOccurrenceCounter.set(skuKey, (skuOccurrenceCounter.get(skuKey) ?? 0) + 1);
 
@@ -1013,7 +1049,7 @@ export function computePmBlueprintReport(params: {
       isAccessory: matchedRef?.isAccessory,
     });
 
-    const colorNorm = normalizeBlueprintColor(so.color, colorOverrides);
+    const colorNorm = normalizeBlueprintColor(so.color, colorOverrides, colorCodeToLabel);
     const sizeNorm = so.size
       ? normalizeOrderSizeForBlueprint(so.size, cls.isFootwear)
       : {scale: 'IT' as const, size: '', isAnomalous: false};
@@ -1579,13 +1615,35 @@ export function computePmBlueprintReport(params: {
     });
 
     const secSellOut = validSellOutItems.filter((so) => {
-      if (sec.key === 'CALZATURE') return so.isFootwear;
-      if (sec.key === 'TU') return !so.isFootwear && so.scale === 'TU';
+      if (sec.key === 'CALZATURE') return so.isFootwear && so.scale === 'FOOTWEAR';
+      if (sec.key === 'TU') {
+        return so.category === 'ACCESSORI' && !so.isFootwear && so.scale === 'TU';
+      }
       if (so.isFootwear) return false;
       return so.category === sec.key && so.scale === sec.scale;
     });
 
-    if (secOrders.length === 0 && secSellOut.length === 0) continue;
+    const secSellOutUnsized =
+      sec.key === 'TU'
+        ? []
+        : validSellOutItems.filter((so) => {
+            if (sec.key === 'CALZATURE') return so.isFootwear && so.scale === 'TU';
+            return !so.isFootwear && so.category === sec.key && so.scale === 'TU';
+          });
+
+    if (secOrders.length === 0 && secSellOut.length === 0 && secSellOutUnsized.length === 0) {
+      continue;
+    }
+
+    const unsizedPurchasedSum = secSellOutUnsized.reduce((s, r) => s + r.purchased, 0);
+    const unsizedSoldSum = secSellOutUnsized.reduce((s, r) => s + r.soldFullPrice, 0);
+    const unsizedStockSum = Math.max(0, unsizedPurchasedSum - unsizedSoldSum);
+    const sizedStockSum = secSellOut.reduce(
+      (s, r) => s + Math.max(0, r.purchased - r.soldFullPrice),
+      0,
+    );
+    const hasCollapsedUnsizedStock =
+      unsizedStockSum > 0 && sizedStockSum === 0 && secSellOut.length > 0;
 
     const orderUnitsSec = secOrders.reduce((s, o) => s + o.units, 0);
     const orderCostSec = secOrders.reduce((s, o) => s + o.costEur, 0);
@@ -1618,9 +1676,10 @@ export function computePmBlueprintReport(params: {
       };
       prev.purchased += so.purchased;
       prev.sold += so.soldFullPrice;
-      prev.expectedDemand += so.expectedDemand;
-      if (so.isStockout) prev.isStockout = true;
-      if (so.priorityHigh8w) prev.priorityHigh8w = true;
+      // Avoid 1.15x stockout uplift when unsold inventory is collapsed into Taglia U
+      prev.expectedDemand += hasCollapsedUnsizedStock ? so.soldFullPrice : so.expectedDemand;
+      if (!hasCollapsedUnsizedStock && so.isStockout) prev.isStockout = true;
+      if (!hasCollapsedUnsizedStock && so.priorityHigh8w) prev.priorityHigh8w = true;
       histBySize.set(sz, prev);
     }
 
@@ -1638,8 +1697,12 @@ export function computePmBlueprintReport(params: {
 
     const secOrdExplicitSum = [...orderBySize.values()].reduce((a, b) => a + b, 0);
     const secHistDemandSum = [...histBySize.values()].reduce((a, b) => a + b.expectedDemand, 0);
-    const secHistSoldSum = [...histBySize.values()].reduce((a, b) => a + b.sold, 0);
-    const secHistPurchasedSum = [...histBySize.values()].reduce((a, b) => a + b.purchased, 0);
+    const secHistSoldSum =
+      [...histBySize.values()].reduce((a, b) => a + b.sold, 0) + unsizedSoldSum;
+    const secHistPurchasedSum =
+      [...histBySize.values()].reduce((a, b) => a + b.purchased, 0) + unsizedPurchasedSum;
+    const histStTotalPct =
+      secHistPurchasedSum > 0 ? (secHistSoldSum / secHistPurchasedSum) * 100 : null;
     const secImplicitTotal =
       secOrdExplicitSum > 0 && secHistDemandSum > 0 ? secHistDemandSum / secOrdExplicitSum : null;
 
@@ -1650,16 +1713,18 @@ export function computePmBlueprintReport(params: {
       const hp = h?.purchased ?? 0;
       const hs = h?.sold ?? 0;
       const hd = h?.expectedDemand ?? 0;
-      const hSt = hp > 0 ? (hs / hp) * 100 : null;
-      const isStockout = Boolean(h && hp >= 10 && hSt !== null && hSt >= 80);
-      const priorityHigh8w = Boolean(h?.priorityHigh8w);
+      const rawHSt = hp > 0 ? (hs / hp) * 100 : null;
+      const hSt = hasCollapsedUnsizedStock ? null : rawHSt;
+      const isStockout =
+        !hasCollapsedUnsizedStock && Boolean(h && hp >= 10 && rawHSt !== null && rawHSt >= 80);
+      const priorityHigh8w = !hasCollapsedUnsizedStock && Boolean(h?.priorityHigh8w);
       if (isStockout) {
         stockoutsList.push({
           category: sec.title,
           size: sz,
           purchased: hp,
           sold: hs,
-          stPct: hSt ?? 80,
+          stPct: rawHSt ?? 80,
           priorityHigh8w,
         });
       }
@@ -1676,6 +1741,7 @@ export function computePmBlueprintReport(params: {
         rows.push({
           size: sz,
           histPurchased: hp,
+          histPurchasedKnown: !hasCollapsedUnsizedStock,
           histSold: hs,
           histStPct: hSt,
           isStockout,
@@ -1690,6 +1756,45 @@ export function computePmBlueprintReport(params: {
       }
     }
 
+    if (unsizedPurchasedSum > 0 || unsizedSoldSum > 0) {
+      const unsizedSt =
+        unsizedPurchasedSum > 0 ? (unsizedSoldSum / unsizedPurchasedSum) * 100 : null;
+      rows.push({
+        size:
+          lang === 'en'
+            ? 'Unsized (U)'
+            : lang === 'ru'
+              ? 'Без разм. (U)'
+              : 'Non attrib. (U)',
+        histPurchased: unsizedPurchasedSum,
+        histPurchasedKnown: true,
+        histSold: unsizedSoldSum,
+        histStPct: unsizedSt,
+        isStockout: false,
+        priorityHigh8w: false,
+        targetCurvePct: null,
+        orderUnits: 0,
+        orderPct: 0,
+        deltaPp: null,
+        implicitStPct: null,
+        relativeIndex: null,
+      });
+    }
+
+    const unsizedStockNote = hasCollapsedUnsizedStock
+      ? lang === 'en'
+        ? `POS note: per-size Sell-Out is split (${fmtNumIt(secHistSoldSum - unsizedSoldSum, 0)} pcs), while unsold stock (${fmtNumIt(unsizedStockSum, 0)} pcs) is grouped on code U (${fmtNumIt(unsizedPurchasedSum, 0)} purch. / ${fmtNumIt(unsizedSoldSum, 0)} sold). Per-size Purchased/ST% set to N/A; category total (${fmtNumIt(secHistPurchasedSum, 0)} / ${fmtNumIt(secHistSoldSum, 0)} · ${fmtPctIt(histStTotalPct)}) reconciles with §4.1.`
+        : lang === 'ru'
+          ? `Прим. POS: продажи разбиты по размерам (${fmtNumIt(secHistSoldSum - unsizedSoldSum, 0)} шт.), а непроданный остаток (${fmtNumIt(unsizedStockSum, 0)} шт.) объединён под кодом U (${fmtNumIt(unsizedPurchasedSum, 0)} зак. / ${fmtNumIt(unsizedSoldSum, 0)} прод.). Закупка/ST% по размерам — Н/Д; итог категории (${fmtNumIt(secHistPurchasedSum, 0)} / ${fmtNumIt(secHistSoldSum, 0)} · ${fmtPctIt(histStTotalPct)}) сверен с §4.1.`
+          : `Nota dati Sell-Out: il file esplode il venduto per singola taglia (${fmtNumIt(secHistSoldSum - unsizedSoldSum, 0)} pz) e accorpa l’invenduto su codice U (${fmtNumIt(unsizedPurchasedSum, 0)} acq., ${fmtNumIt(unsizedStockSum, 0)} giac.). Acq. PP e ST% per singola taglia sono N/D per evitare falsi 100%; il totale categoria (${fmtNumIt(secHistPurchasedSum, 0)} / ${fmtNumIt(secHistSoldSum, 0)} · ${fmtPctIt(histStTotalPct)}) riconcilia con §4.1.`
+      : unsizedPurchasedSum > 0
+        ? lang === 'en'
+          ? `Includes ${fmtNumIt(unsizedPurchasedSum, 0)} unsized (U) historical pcs (${fmtNumIt(unsizedSoldSum, 0)} sold) to reconcile with §4.1.`
+          : lang === 'ru'
+            ? `Включает ${fmtNumIt(unsizedPurchasedSum, 0)} шт. без размера U (${fmtNumIt(unsizedSoldSum, 0)} прод.) для сверки с §4.1.`
+            : `Include ${fmtNumIt(unsizedPurchasedSum, 0)} pz storici su cod. U (${fmtNumIt(unsizedSoldSum, 0)} vend.) per riconciliazione con §4.1.`
+        : null;
+
     sizeSections.push({
       sectionTitle: sec.title,
       categoryKey: sec.key,
@@ -1698,6 +1803,8 @@ export function computePmBlueprintReport(params: {
       orderCost: orderCostSec,
       histSoldTotal: secHistSoldSum,
       histPurchasedTotal: secHistPurchasedSum,
+      histStTotalPct,
+      unsizedStockNote,
       hasExplicitOrderSizes: secOrdExplicitSum > 0,
       fitSummary,
       rows,
@@ -1719,7 +1826,12 @@ export function computePmBlueprintReport(params: {
   >();
   const colorFamHistMap = new Map<
     string,
-    {purchased: number; sold: number; expectedDemand: number}
+    {
+      kind: 'continuativo' | 'moda' | 'metalli';
+      purchased: number;
+      sold: number;
+      expectedDemand: number;
+    }
   >();
   const mappingExamples: string[] = [];
   const mappingSeen = new Set<string>();
@@ -1729,7 +1841,9 @@ export function computePmBlueprintReport(params: {
       mappingSeen.add(item.colorMappingRule);
       mappingExamples.push(item.colorMappingRule);
     }
-    const prev = colorFamOrdMap.get(item.colorFamily) ?? {
+    const prev = colorFamHistMap.get(item.colorFamily);
+    void prev;
+    const ordPrev = colorFamOrdMap.get(item.colorFamily) ?? {
       kind: item.colorKind,
       models: new Set<string>(),
       categories: new Set<BlueprintCategory>(),
@@ -1738,19 +1852,20 @@ export function computePmBlueprintReport(params: {
       retail: 0,
       hasRetail: false,
     };
-    prev.models.add(item.styleNumber || item.styleName);
-    prev.categories.add(item.category);
-    prev.units += item.units;
-    prev.cost += item.costEur;
+    ordPrev.models.add(item.styleNumber || item.styleName);
+    ordPrev.categories.add(item.category);
+    ordPrev.units += item.units;
+    ordPrev.cost += item.costEur;
     if (item.retailEur !== null) {
-      prev.retail += item.retailEur;
-      prev.hasRetail = true;
+      ordPrev.retail += item.retailEur;
+      ordPrev.hasRetail = true;
     }
-    colorFamOrdMap.set(item.colorFamily, prev);
+    colorFamOrdMap.set(item.colorFamily, ordPrev);
   }
 
   for (const so of validSellOutItems) {
     const prev = colorFamHistMap.get(so.colorFamily) ?? {
+      kind: so.colorKind,
       purchased: 0,
       sold: 0,
       expectedDemand: 0,
@@ -1758,6 +1873,9 @@ export function computePmBlueprintReport(params: {
     prev.purchased += so.purchased;
     prev.sold += so.soldFullPrice;
     prev.expectedDemand += so.expectedDemand;
+    if (so.colorKind === 'moda' || so.colorKind === 'metalli') {
+      prev.kind = so.colorKind;
+    }
     colorFamHistMap.set(so.colorFamily, prev);
   }
 
@@ -1781,7 +1899,7 @@ export function computePmBlueprintReport(params: {
     .map((fam) => {
       const o = colorFamOrdMap.get(fam);
       const h = colorFamHistMap.get(fam);
-      const kind = o?.kind ?? 'continuativo';
+      const kind = o?.kind ?? h?.kind ?? 'continuativo';
       const oCost = o?.cost ?? 0;
       const oUnits = o?.units ?? 0;
       const sharePct =
@@ -2003,7 +2121,10 @@ export function computePmBlueprintReport(params: {
       return 'Top';
     };
 
-    for (const r of histWithRetail) {
+    const histAllWithRetail = validSellOutItems.filter(
+      (s) => s.retailPrice !== null && s.retailPrice > 0,
+    );
+    for (const r of histAllWithRetail) {
       const tName = assignTier(r.category, r.retailPrice!);
       tierBuckets[tName].histPurchased += r.purchased;
       tierBuckets[tName].histSold += r.soldFullPrice;
@@ -2019,8 +2140,14 @@ export function computePmBlueprintReport(params: {
     }
   }
 
+  const totalTierHistPurchased =
+    tierBuckets.Entry.histPurchased +
+    tierBuckets.Core.histPurchased +
+    tierBuckets.Top.histPurchased;
   const totalTierHistSold =
     tierBuckets.Entry.histSold + tierBuckets.Core.histSold + tierBuckets.Top.histSold;
+  const totalTierHistStPct =
+    totalTierHistPurchased > 0 ? (totalTierHistSold / totalTierHistPurchased) * 100 : null;
   const totalTierOrdRetail =
     tierBuckets.Entry.orderRetail +
     tierBuckets.Core.orderRetail +
@@ -2745,6 +2872,69 @@ export function computePmBlueprintReport(params: {
   }
   if (priceArchMissingReason) nonCalculable.push(priceArchMissingReason);
 
+  const collapsedSections = sizeSections.filter((s) =>
+    s.rows.some((r) => r.histPurchasedKnown === false),
+  );
+  if (collapsedSections.length > 0) {
+    const collapsedNames = collapsedSections.map((s) => s.sectionTitle).join(', ');
+    nonCalculable.push(
+      lang === 'en'
+        ? `PER-SIZE ST% PP IN §4.3 (${collapsedNames}): POS Sell-Out file reports 0 stock on sized lines and groups unsold inventory under size U; per-size ST% PP is marked N/A, while category-level ST% PP is complete and reconciled with §4.1.`
+        : lang === 'ru'
+          ? `ST% PP ПО РАЗМЕРАМ В §4.3 (${collapsedNames}): в файле Sell-Out остаток по отдельным размерам равен 0, а непроданный товар отнесён на код U; ST% PP по размерам = Н/Д, но итоговый ST% PP по категории полностью сверен с §4.1.`
+          : `ST% PP PER SINGOLA TAGLIA IN §4.3 (${collapsedNames}): il file Sell-Out riporta giacenza 0 sulle singole taglie esplose e accorpa tutto l'invenduto su codice U; per singola taglia ST% PP è N/D, mentre la ST% PP totale di categoria è completa e riconciliata con §4.1.`,
+    );
+  }
+
+  if (hasSellOut) {
+    const soMissingPriceRows = validSellOutItems.filter(
+      (s) => s.retailPrice === null || s.retailPrice <= 0,
+    );
+    if (soMissingPriceRows.length > 0 && soRetailPresent) {
+      const missPcs = soMissingPriceRows.reduce((s, r) => s + r.purchased, 0);
+      nonCalculable.push(
+        lang === 'en'
+          ? `SELL-OUT MISSING RETAIL PRICE: ${soMissingPriceRows.length} row(s) (${missPcs} pcs) lack Retail Price and are excluded from §4.5 price-tier bucketing.`
+          : lang === 'ru'
+            ? `СТРОКИ SELL-OUT БЕЗ ЦЕНЫ RETAIL: ${soMissingPriceRows.length} строк (${missPcs} шт.) без розничной цены исключены из сегментации §4.5.`
+            : `RIGHE SELL-OUT PRIVE DI PREZZO RETAIL: ${soMissingPriceRows.length} riga/righe (${missPcs} pz) senza Prezzo Sell-Out escluse dalle fasce prezzo §4.5.`,
+      );
+    }
+
+    const unmappedHistCodes = new Set<string>();
+    let unmappedHistUnits = 0;
+    for (const so of sellOutRows) {
+      const rawC = so.color.trim();
+      if (!rawC || !/^\d{3,4}$/.test(rawC)) continue;
+      const norm = normalizeBlueprintColor(rawC, colorOverrides, colorCodeToLabel);
+      if (norm.family === 'Altro / Neutro') {
+        unmappedHistCodes.add(rawC);
+        unmappedHistUnits += Math.max(0, so.purchased || so.stock || 0);
+      }
+    }
+    if (unmappedHistCodes.size > 0) {
+      const previewCodes = [...unmappedHistCodes].sort().slice(0, 8).join(', ');
+      nonCalculable.push(
+        lang === 'en'
+          ? `UNMAPPED HISTORICAL COLOR CODES: ${unmappedHistCodes.size} numeric code(s) (${unmappedHistUnits} pcs, e.g. ${previewCodes}) lack a descriptive color name and are grouped in "Altro / Neutro".`
+          : lang === 'ru'
+            ? `НЕРАСПОЗНАННЫЕ КОДЫ ЦВЕТА SELL-OUT: ${unmappedHistCodes.size} числовых кодов (${unmappedHistUnits} шт., напр. ${previewCodes}) без описания отнесены в «Altro / Neutro».`
+            : `CODICI COLORE STORICI NON MAPPATI: ${unmappedHistCodes.size} codici numerici (${unmappedHistUnits} pz, es. ${previewCodes}) privi di descrizione testuale nel catalogo/CSV, raggruppati in "Altro / Neutro".`,
+      );
+    }
+
+    const newStylesCount = allModelImpacts.filter((m) => m.histStPct === null).length;
+    if (newStylesCount > 0 && allModelImpacts.length > 0) {
+      nonCalculable.push(
+        lang === 'en'
+          ? `STYLE-LEVEL HIST ST% IN TOP 10: ${newStylesCount} of ${allModelImpacts.length} draft order styles have no exact historical match by style number/name (Hist ST% = N/D; Implicit ST% evaluated by category analogy).`
+          : lang === 'ru'
+            ? `ИСТОРИЧЕСКИЙ ST% МОДЕЛЕЙ В ТОП-10: ${newStylesCount} из ${allModelImpacts.length} моделей нового заказа отсутствуют в истории продаж (Hist ST% = Н/Д; Неявн. ST% рассчитан по аналогии категории).`
+            : `ST% STORICO PER SINGOLO MODELLO: ${newStylesCount} su ${allModelImpacts.length} modelli della bozza ordine sono nuovi senza storico diretto nel file Sell-Out (ST% storico = N/D; ST% implicito e Indice calcolati per analogia di categoria).`,
+      );
+    }
+  }
+
   const assumptions: string[] =
     lang === 'en'
       ? [
@@ -2940,6 +3130,9 @@ export function computePmBlueprintReport(params: {
       inflationAlert: inflationPct !== null && Math.abs(inflationPct) > 3,
       thresholds: macroThresholds,
       tiers: priceTierRows,
+      totalHistPurchased: totalTierHistPurchased,
+      totalHistSold: totalTierHistSold,
+      totalHistStPct: totalTierHistStPct,
       entryLookNote,
       topModels: allModelImpacts.slice(0, 10),
     },
